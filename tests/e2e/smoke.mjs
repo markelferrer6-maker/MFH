@@ -15,6 +15,7 @@ import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { extname, join, normalize } from 'node:path';
 import { chromium, devices } from 'playwright';
+import { sampleGpx } from './sampleGpx.mjs';
 
 const PORT = 4179;
 // La app debe funcionar en cualquier subcarpeta (el nombre del repositorio puede cambiar).
@@ -268,12 +269,12 @@ try {
 
   console.log('Historial y progreso');
   await page.getByRole('button', { name: 'Volver' }).click();
-  await page.getByRole('button', { name: 'Historial' }).click();
+  await page.getByRole('button', { name: 'Historial', exact: true }).click();
   await page.locator('.list-item').first().waitFor();
   assert((await page.locator('.list-item').count()) === imported.workouts.length + 1, 'el historial tiene un entreno más que la copia');
   await shot(page, 'historial');
 
-  await page.getByRole('button', { name: 'Progreso' }).click();
+  await page.getByRole('button', { name: 'Progreso', exact: true }).click();
   await page.locator('.chart svg').first().waitFor();
   await shot(page, 'progreso');
   await page.getByPlaceholder('Buscar ejercicio o músculo').fill(firstExercise.name.slice(0, 8));
@@ -301,13 +302,49 @@ try {
   await page.getByRole('heading', { name: 'Registros' }).waitFor();
   await shot(page, 'medidas');
 
-  console.log('Copia de seguridad');
+  console.log('Cardio');
+  const gpxDir = mkdtempSync(join(tmpdir(), 'mfh-gpx-'));
+  const runStart = new Date(Date.now() - 2 * 86_400_000);
+  const gpx = sampleGpx({ start: runStart, km: 5, paceSec: 300, name: 'Rodaje de prueba' });
+  writeFileSync(join(gpxDir, 'carrera.gpx'), gpx);
+  writeFileSync(join(gpxDir, 'carrera-repetida.gpx'), gpx);
+  writeFileSync(join(gpxDir, 'no-es-una-actividad.gpx'), 'hola');
   await page.getByRole('button', { name: 'Volver' }).click();
+  await page.getByRole('button', { name: 'Historial', exact: true }).click();
+  await page
+    .getByLabel('Archivos de actividad (GPX o TCX)')
+    .setInputFiles(['carrera.gpx', 'carrera-repetida.gpx', 'no-es-una-actividad.gpx'].map((f) => join(gpxDir, f)));
+  await page.getByText('Parece que ya la tienes importada.').waitFor();
+  assert(true, 'detecta la misma actividad elegida dos veces');
+  await page.getByRole('alert').getByText('Formato no reconocido').waitFor();
+  assert(true, 'explica por qué no puede leer un archivo que no es GPX ni TCX');
+  await page.getByRole('button', { name: 'Guardar actividad' }).click();
+  await page.getByRole('heading', { name: 'Parciales' }).waitFor();
+  const stats = await page.locator('.stats').first().innerText();
+  assert(/(4,9|5,0)\d km/.test(stats), `la actividad importada mide unos 5 km (${stats.split('\n')[0]})`);
+  assert((await page.locator('.split:not(.head)').count()) === 5, 'muestra los 5 parciales por kilómetro');
+  assert((await page.locator('.chart svg .line').count()) === 3, 'dibuja ritmo, altitud y pulsaciones');
+  await shot(page, 'actividad');
+  await page.getByRole('button', { name: 'Ver sobre mapa' }).click();
+  await page.locator('.leaflet-container').waitFor();
+  assert(true, 'el mapa con zoom se carga al pedirlo');
+  await page.getByRole('button', { name: 'Ver solo el trazado' }).click();
+  await page.getByRole('button', { name: 'Volver' }).click();
+  await page.locator('.route-thumb svg').first().waitFor();
+  assert((await page.locator('.list-item').count()) === imported.workouts.length + 2, 'el historial mezcla fuerza y cardio');
+  await page.getByRole('button', { name: 'Cardio', exact: true }).click();
+  assert((await page.locator('.list-item').count()) === 1, 'el filtro de cardio deja solo la carrera');
+  await page.getByRole('button', { name: 'Progreso', exact: true }).click();
+  await page.getByText('Marcas personales · Carrera').waitFor();
+  assert(true, 'Progreso muestra los totales y las marcas de carrera');
+
+  console.log('Copia de seguridad');
   await page.getByRole('button', { name: 'Ajustes' }).click();
   const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Exportar copia' }).click()]);
   const exported = JSON.parse(readFileSync(await download.path(), 'utf8'));
   assert(exported.app === 'mfh' && exported.workouts.length === imported.workouts.length + 1, 'la copia exportada incluye el entreno nuevo');
   assert(exported.measurements?.length === 1 && exported.measurements[0].value === 78.4, 'la copia incluye las medidas corporales');
+  assert(exported.activities?.length === 1 && exported.tracks?.length === 1, 'la copia incluye la actividad de cardio y su recorrido');
   assert(/^fitness-copia-\d{4}-\d{2}-\d{2}\.json$/.test(download.suggestedFilename()), `nombre del archivo: ${download.suggestedFilename()}`);
 
   console.log('Sin conexión');
@@ -317,9 +354,9 @@ try {
   await page.goto(APP_URL);
   await page.getByRole('heading', { name: 'Rutinas' }).waitFor();
   assert(true, 'la app carga sin red');
-  await page.getByRole('button', { name: 'Historial' }).click();
+  await page.getByRole('button', { name: 'Historial', exact: true }).click();
   await page.locator('.list-item').first().waitFor();
-  assert((await page.locator('.list-item').count()) === imported.workouts.length + 1, 'los datos siguen ahí sin red');
+  assert((await page.locator('.list-item').count()) === imported.workouts.length + 2, 'los datos siguen ahí sin red');
   await context.setOffline(false);
 
   const real = errors.filter((e) => !/Failed to load resource|net::ERR_INTERNET_DISCONNECTED/.test(e));

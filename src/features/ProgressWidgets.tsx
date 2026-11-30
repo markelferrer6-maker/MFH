@@ -1,8 +1,9 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useMemo, useState } from 'react';
 import { db } from '../db/db';
-import type { Exercise, Workout } from '../db/schema';
+import type { Activity, Exercise, Workout } from '../db/schema';
 import { activityByDay, dayKey, muscleSets, weekStart, weekStreak } from '../domain/stats';
+import { fmtDistance } from '../lib/cardioFormat';
 import { fmt1, fmtDate, fmtDateShort, fmtNum } from '../lib/format';
 import { useSettings } from '../lib/hooks';
 import { navigate } from '../lib/router';
@@ -47,12 +48,14 @@ export function BodyWeightCard() {
 /* ---------- Calendario ---------- */
 
 const WEEKS = 26;
-const level = (sets: number): number => (sets <= 0 ? 0 : sets <= 12 ? 1 : sets <= 24 ? 2 : 3);
+const setLevel = (sets: number): number => (sets <= 0 ? 0 : sets <= 12 ? 1 : sets <= 24 ? 2 : 3);
+const kmLevel = (m: number): number => (m <= 0 ? 0 : m < 5000 ? 1 : m < 12_000 ? 2 : 3);
+const level = (sets: number, distanceM: number): number => Math.max(setLevel(sets), kmLevel(distanceM));
 
-export function CalendarCard({ done }: { done: Workout[] }) {
+export function CalendarCard({ done, activities }: { done: Workout[]; activities: Activity[] }) {
   const now = new Date();
-  const days = useMemo(() => activityByDay(done), [done]);
-  const streak = useMemo(() => weekStreak(done), [done]);
+  const days = useMemo(() => activityByDay(done, activities), [done, activities]);
+  const streak = useMemo(() => weekStreak(done, new Date(), activities), [done, activities]);
   const start = weekStart(now);
   start.setDate(start.getDate() - (WEEKS - 1) * 7);
   const todayKey = dayKey(now);
@@ -93,14 +96,20 @@ export function CalendarCard({ done }: { done: Workout[] }) {
             const day = days.get(c.key);
             if (c.future) return <span key={c.key} className="cal-cell future" />;
             if (!day) return <span key={c.key} className="cal-cell" />;
-            const label = `${fmtDate(c.date.toISOString())}: ${day.workoutIds.length} ${day.workoutIds.length === 1 ? 'entreno' : 'entrenos'}, ${day.sets} series`;
+            const parts = [
+              day.workoutIds.length > 0 && `${day.sets} series de fuerza`,
+              day.activityIds.length > 0 && `${fmtDistance(day.distanceM)} de cardio`,
+            ].filter(Boolean);
+            const label = `${fmtDate(c.date.toISOString())}: ${parts.join(' y ')}`;
             return (
               <button
                 key={c.key}
-                className={`cal-cell l${level(day.sets)}`}
+                className={`cal-cell l${level(day.sets, day.distanceM)}`}
                 aria-label={label}
                 title={label}
-                onClick={() => navigate(`/history/${day.workoutIds[0]}`)}
+                onClick={() =>
+                  navigate(day.workoutIds.length > 0 ? `/history/${day.workoutIds[0]}` : `/activity/${day.activityIds[0]}`)
+                }
               />
             );
           })}
@@ -110,7 +119,7 @@ export function CalendarCard({ done }: { done: Workout[] }) {
         <span className="grow">
           {trained} días con entreno en {WEEKS} semanas
         </span>
-        <span>Menos series</span>
+        <span>Menos</span>
         <span className="cal-legend" aria-hidden="true">
           <i className="cal-cell l1" />
           <i className="cal-cell l2" />

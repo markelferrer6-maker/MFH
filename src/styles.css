@@ -229,6 +229,7 @@ textarea.input { resize: none; overflow: hidden; display: block; }
 .sheet-body > * { flex-shrink: 0; }
 .sheet-msg { color: var(--muted); }
 .sheet .card { background: var(--surface-2); }
+.sheet .card .input, .sheet .card .select { background-color: var(--surface-3); }
 .sheet .card .btn:not(.primary), .sheet .chip:not(.on):not(.accent):not(.warn) { background: var(--surface-3); }
 .action { width: 100%; min-height: 54px; padding: 0 16px; border-radius: var(--r-md); background: var(--surface-2); text-align: left; font-weight: 600; display: flex; align-items: center; gap: 10px; transition: background 0.15s; }
 .action:active { background: var(--surface-3); }
@@ -380,6 +381,33 @@ button.list-item:active { background: var(--surface-2); }
 .muscle-row .track { height: 10px; border-radius: 0 5px 5px 0; background: transparent; display: block; }
 .muscle-row .fill { display: block; height: 100%; min-width: 2px; border-radius: 0 5px 5px 0; background: var(--series-1); }
 .muscle-row .num { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+/* --- Cardio ---------------------------------------------------------- */
+.route { display: block; width: 100%; height: auto; }
+.route-line { fill: none; stroke: var(--accent); stroke-width: 3; stroke-linejoin: round; stroke-linecap: round; }
+.route.thumb .route-line { stroke-width: 2.5; }
+.route-start { fill: var(--accent); stroke: var(--surface); stroke-width: 2.5; }
+.route-end { fill: var(--text); stroke: var(--surface); stroke-width: 2.5; }
+.route-card { padding: 8px; gap: 8px; background: radial-gradient(120% 100% at 50% 0%, var(--surface-2), var(--surface)); }
+.route-legend { display: flex; gap: 16px; }
+.route-map { width: 100%; height: 320px; border-radius: var(--r-md); overflow: hidden; background: var(--surface-2); isolation: isolate; }
+.route-map .leaflet-control-attribution { font-size: 10px; }
+.route-legend .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; }
+.route-legend .dot.start { background: var(--accent); }
+.route-legend .dot.end { background: var(--text); }
+.route-thumb { width: 60px; height: 48px; border-radius: var(--r-sm); background: var(--surface-2); flex: none; display: block; overflow: hidden; }
+.splits { display: flex; flex-direction: column; gap: 6px; font-variant-numeric: tabular-nums; }
+.split { display: grid; grid-template-columns: 34px 52px 1fr; gap: 8px; align-items: center; font-size: 14px; }
+.split:has(> :nth-child(4)) { grid-template-columns: 34px 52px 1fr 44px; }
+.split:has(> :nth-child(5)) { grid-template-columns: 34px 52px 1fr 44px 36px; }
+.split > :nth-child(n + 4) { text-align: right; color: var(--muted); }
+.split.head { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.split .km { font-weight: 800; color: var(--muted); }
+.split .rate { font-weight: 700; }
+.split .track { height: 10px; display: block; }
+.split .fill { display: block; height: 100%; min-width: 2px; border-radius: 0 5px 5px 0; background: var(--series-1); }
+.goal-bar { height: 8px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
+.goal-bar span { display: block; height: 100%; border-radius: 999px; background: var(--accent); transition: width 0.3s var(--ease); }
 
 /* --- Movimiento ------------------------------------------------------ */
 @keyframes fade { from { opacity: 0; } }

@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { db } from '../db/db';
-import type { Workout } from '../db/schema';
+import type { Activity, Workout } from '../db/schema';
 import {
   RECORD_LABELS,
   RECORD_UNITS,
@@ -10,7 +10,8 @@ import {
   workoutVolume,
 } from '../domain/stats';
 import { fmt1, fmtDate, fmtDuration, fmtInt, fmtMonth, fmtTime, setSummary, toLocalInput } from '../lib/format';
-import { useDoneWorkouts, useExerciseMap, useSettings } from '../lib/hooks';
+import { activitySummary } from '../lib/cardioFormat';
+import { useActivities, useDoneWorkouts, useExerciseMap, useSettings } from '../lib/hooks';
 import { goBack, navigate } from '../lib/router';
 import { actionSheet, confirmDialog } from '../ui/dialogs';
 import { ExerciseThumb } from '../ui/ExerciseHelp';
@@ -18,6 +19,8 @@ import { ExerciseList, supersetInfo } from '../ui/ExerciseList';
 import { Icon } from '../ui/Icon';
 import { NumberInput } from '../ui/inputs';
 import { Page } from '../ui/layout';
+import { RouteThumb } from '../ui/RouteTrace';
+import { importActivityFiles } from './ImportActivity';
 
 const weekdayFmt = new Intl.DateTimeFormat('es-ES', { weekday: 'short' });
 const weekdayShort = (iso: string): string => weekdayFmt.format(new Date(iso)).replace('.', '');
@@ -29,58 +32,116 @@ function summaryLine(w: Workout): string {
   return parts.join(' · ');
 }
 
+type Entry = { kind: 'workout'; date: string; workout: Workout } | { kind: 'activity'; date: string; activity: Activity };
+type Filter = 'all' | 'strength' | 'cardio';
+
 export function History() {
   const done = useDoneWorkouts();
+  const activities = useActivities();
+  const [filter, setFilter] = useState<Filter>('all');
+  const fileInput = useRef<HTMLInputElement>(null);
+
   const groups = useMemo(() => {
-    const out: { month: string; items: Workout[] }[] = [];
-    for (const w of done ?? []) {
-      const month = fmtMonth(w.startedAt);
+    const entries: Entry[] = [
+      ...(filter === 'cardio' ? [] : (done ?? []).map((workout): Entry => ({ kind: 'workout', date: workout.startedAt, workout }))),
+      ...(filter === 'strength' ? [] : (activities ?? []).map((activity): Entry => ({ kind: 'activity', date: activity.startedAt, activity }))),
+    ].sort((x, y) => Date.parse(y.date) - Date.parse(x.date));
+    const out: { month: string; items: Entry[] }[] = [];
+    for (const e of entries) {
+      const month = fmtMonth(e.date);
       const last = out[out.length - 1];
-      if (last?.month === month) last.items.push(w);
-      else out.push({ month, items: [w] });
+      if (last?.month === month) last.items.push(e);
+      else out.push({ month, items: [e] });
     }
     return out;
-  }, [done]);
+  }, [done, activities, filter]);
 
-  if (!done) return <Page title="Historial">{null}</Page>;
+  if (!done || !activities) return <Page title="Historial">{null}</Page>;
+  const empty = done.length === 0 && activities.length === 0;
+
   return (
-    <Page title="Historial">
-      {done.length === 0 && (
+    <Page
+      title="Historial"
+      right={
+        <button className="btn sm soft" onClick={() => fileInput.current?.click()}>
+          <Icon name="upload" size={16} /> Importar
+        </button>
+      }
+    >
+      <input
+        ref={fileInput}
+        type="file"
+        multiple
+        hidden
+        aria-label="Archivos de actividad (GPX o TCX)"
+        onChange={(e) => {
+          const files = [...(e.target.files ?? [])];
+          e.target.value = '';
+          if (files.length > 0) void importActivityFiles(files);
+        }}
+      />
+      {activities.length > 0 && (
+        <div className="chips" role="group" aria-label="Qué mostrar">
+          {(
+            [
+              ['all', 'Todo'],
+              ['strength', 'Fuerza'],
+              ['cardio', 'Cardio'],
+            ] as [Filter, string][]
+          ).map(([id, label]) => (
+            <button key={id} className={`chip${filter === id ? ' on' : ''}`} aria-pressed={filter === id} onClick={() => setFilter(id)}>
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+      {empty && (
         <div className="empty">
           <span className="empty-icon">
             <Icon name="history" size={26} />
           </span>
-          Aquí aparecerán tus entrenos cuando termines el primero.
+          Aquí aparecerán tus entrenos cuando termines el primero. Las carreras y salidas en bici se importan con el
+          botón de arriba, desde un archivo GPX o TCX de tu reloj.
         </div>
       )}
+      {!empty && groups.length === 0 && <div className="empty">No hay nada de este tipo todavía.</div>}
       {groups.map((g) => (
         <div className="stack" key={g.month}>
           <h2 className="section-title">
-            {g.month} · {g.items.length} {g.items.length === 1 ? 'entreno' : 'entrenos'}
+            {g.month} · {g.items.length} {g.items.length === 1 ? 'sesión' : 'sesiones'}
           </h2>
           <div className="list">
-            {g.items.map((w) => (
-              <button
-                className="list-item"
-                key={w.id}
-                onClick={() => navigate(`/history/${w.id}`)}
-                aria-label={`${w.name}, ${fmtDate(w.startedAt)}, ${summaryLine(w)}`}
-              >
-                <span className="day-badge" aria-hidden="true">
-                  <b>{new Date(w.startedAt).getDate()}</b>
-                  <span>{weekdayShort(w.startedAt)}</span>
-                </span>
-                <span className="grow">
-                  <span className="title ellipsis" style={{ display: 'block' }}>
-                    {w.name}
+            {g.items.map((e) => {
+              const name = e.kind === 'workout' ? e.workout.name : e.activity.name;
+              const id = e.kind === 'workout' ? e.workout.id : e.activity.id;
+              const summary = e.kind === 'workout' ? summaryLine(e.workout) : activitySummary(e.activity);
+              return (
+                <button
+                  className="list-item"
+                  key={`${e.kind}-${id}`}
+                  onClick={() => navigate(e.kind === 'workout' ? `/history/${id}` : `/activity/${id}`)}
+                  aria-label={`${name}, ${fmtDate(e.date)}, ${summary}`}
+                >
+                  <span className="day-badge" aria-hidden="true">
+                    <b>{new Date(e.date).getDate()}</b>
+                    <span>{weekdayShort(e.date)}</span>
                   </span>
-                  <span className="small muted">{summaryLine(w)}</span>
-                </span>
-                <span className="muted">
-                  <Icon name="chevron" size={18} />
-                </span>
-              </button>
-            ))}
+                  <span className="grow">
+                    <span className="title ellipsis" style={{ display: 'block' }}>
+                      {name}
+                    </span>
+                    <span className="small muted">{summary}</span>
+                  </span>
+                  {e.kind === 'activity' ? (
+                    <RouteThumb id={id} />
+                  ) : (
+                    <span className="muted">
+                      <Icon name="chevron" size={18} />
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
         </div>
       ))}

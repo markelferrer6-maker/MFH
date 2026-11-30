@@ -46,20 +46,33 @@ export function LineChart({
   unit,
   title,
   goal,
+  format,
+  ticks: makeTicks = niceTicks,
+  invert = false,
+  showLast = true,
 }: {
   points: LinePoint[];
   unit: string;
   title: string;
   /** Valor objetivo: se dibuja como línea de referencia. */
   goal?: number;
+  /** Formato propio de los valores (por ejemplo, ritmo en min:seg). */
+  format?: (v: number) => string;
+  /** Marcas propias del eje vertical; por defecto, números redondos. */
+  ticks?: (min: number, max: number) => number[];
+  /** Eje invertido: los valores bajos arriba (para el ritmo, donde menos es mejor). */
+  invert?: boolean;
+  /** Etiqueta con el último valor junto al punto final. */
+  showLast?: boolean;
 }) {
   const [ref, width] = useWidth();
   const [hover, setHover] = useState<number | null>(null);
   const gradient = useId();
-  const fmt = (v: number) => `${fmt1(v)}${unit === 'kg' ? ' kg' : unit ? ` ${unit}` : ''}`;
+  const fmt = format ?? ((v: number) => `${fmt1(v)}${unit === 'kg' ? ' kg' : unit ? ` ${unit}` : ''}`);
+  const tickFmt = format ?? fmt1;
 
   const values = [...points.map((p) => p.value), ...(goal !== undefined ? [goal] : [])];
-  const ticks = niceTicks(Math.min(...values), Math.max(...values));
+  const ticks = makeTicks(Math.min(...values), Math.max(...values));
   const y0 = ticks[0];
   const y1 = ticks[ticks.length - 1];
   const t0 = points[0].date.getTime();
@@ -67,7 +80,11 @@ export function LineChart({
   const iw = Math.max(1, width - M.left - M.right);
   const ih = H - M.top - M.bottom;
   const x = (p: LinePoint) => M.left + (t1 === t0 ? iw / 2 : ((p.date.getTime() - t0) / (t1 - t0)) * iw);
-  const y = (v: number) => M.top + (y1 === y0 ? ih / 2 : (1 - (v - y0) / (y1 - y0)) * ih);
+  const y = (v: number) => {
+    if (y1 === y0) return M.top + ih / 2;
+    const f = (v - y0) / (y1 - y0);
+    return M.top + (invert ? f : 1 - f) * ih;
+  };
 
   const path = points.map((p, i) => `${i === 0 ? 'M' : 'L'}${x(p).toFixed(1)},${y(p.value).toFixed(1)}`).join(' ');
   const last = points[points.length - 1];
@@ -99,7 +116,7 @@ export function LineChart({
             <g key={t}>
               <line className="gridline" x1={M.left} x2={width - M.right} y1={y(t)} y2={y(t)} />
               <text className="tick" x={M.left - 6} y={y(t) + 4} textAnchor="end">
-                {fmt1(t)}
+                {tickFmt(t)}
               </text>
             </g>
           ))}
@@ -130,7 +147,7 @@ export function LineChart({
           {points.length <= 12 &&
             points.slice(0, -1).map((p, i) => <circle key={i} className="dot" cx={x(p)} cy={y(p.value)} r={4} />)}
           <circle className="dot" cx={x(last)} cy={y(last.value)} r={5} />
-          {hover === null && (
+          {hover === null && showLast && (
             <text className="value-label" x={x(last)} y={y(last.value) - 10} textAnchor={endAnchor}>
               {fmt(last.value)}
             </text>
@@ -169,7 +186,13 @@ export function BarChart({
   unitOne,
   unitMany,
   highlightLast = false,
+  format,
+  goal,
 }: {
+  /** Formato propio del valor (por ejemplo, kilómetros con un decimal). */
+  format?: (v: number) => string;
+  /** Valor objetivo: se dibuja como línea de referencia. */
+  goal?: number;
   bars: Bar[];
   title: string;
   unitOne: string;
@@ -181,7 +204,7 @@ export function BarChart({
   const [active, setActive] = useState<number | null>(null);
   const h = 150;
   const m = { top: 12, right: 6, bottom: 22, left: 26 };
-  const max = Math.max(1, ...bars.map((b) => b.value));
+  const max = Math.max(1, goal ?? 0, ...bars.map((b) => b.value));
   const ticks = niceTicks(0, max, 3).filter((t) => Number.isInteger(t));
   const top = ticks[ticks.length - 1];
   const iw = Math.max(1, width - m.left - m.right);
@@ -189,7 +212,7 @@ export function BarChart({
   const band = iw / bars.length;
   const bw = Math.min(24, Math.max(4, band - 2));
   const yv = (v: number) => m.top + (1 - v / top) * ih;
-  const count = (v: number) => `${v} ${v === 1 ? unitOne : unitMany}`;
+  const count = format ?? ((v: number) => `${v} ${v === 1 ? unitOne : unitMany}`);
   const ab = active !== null ? bars[active] : null;
 
   return (
@@ -204,6 +227,14 @@ export function BarChart({
               </text>
             </g>
           ))}
+          {goal !== undefined && goal > 0 && (
+            <g>
+              <line className="goal" x1={m.left} x2={width - m.right} y1={yv(goal)} y2={yv(goal)} />
+              <text className="tick" x={width - m.right} y={yv(goal) - 4} textAnchor="end">
+                Objetivo
+              </text>
+            </g>
+          )}
           {bars.map((b, i) => {
             const cx = m.left + band * i + band / 2;
             const bh = (b.value / top) * ih;

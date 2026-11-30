@@ -12,6 +12,7 @@ App de entrenamiento personal: rutinas, registro de series y progreso. Es una we
 - **Calculadora de discos** y **series de calentamiento** generadas a partir de la primera serie de trabajo.
 - **Calendario** de entrenos con racha de semanas y **series por grupo muscular** con figura del cuerpo.
 - **Peso corporal y medidas** con gráfica y objetivo.
+- **Cardio** (carrera, bici, caminata): importación de archivos GPX y TCX de Garmin Connect o Strava, recorrido, ritmo, parciales por kilómetro, desnivel, pulsaciones, marcas personales, kilómetros por semana con objetivo y control del material.
 - **Historial** editable de todos los entrenos.
 - **Progreso** por ejercicio: peso máximo, 1RM estimado (fórmula de Epley), volumen y récords personales.
 - **Copia de seguridad** en un archivo JSON que exportas e importas cuando quieras.
@@ -80,6 +81,12 @@ python3 scripts/fetch-exercise-images.py
 ```
 
 Los ejercicios creados a mano en la app no tienen foto.
+
+### Cardio
+
+Las actividades se importan desde Historial → Importar. `src/domain/gpx.ts` lee GPX y TCX sin dependencias; `src/domain/geo.ts` y `src/domain/cardio.ts` calculan distancia, tiempo en movimiento, desnivel, parciales y mejores tramos. Los umbrales de parada y de ruido de altitud son propios, así que tiempo en movimiento y desnivel no coinciden exactamente con los de Garmin o Strava. El formato FIT no está soportado.
+
+El recorrido se dibuja en SVG y funciona sin conexión. "Ver sobre mapa" carga [Leaflet](https://leafletjs.com) (BSD-2-Clause) y teselas de [OpenStreetMap](https://www.openstreetmap.org/copyright) bajo demanda; las teselas no se guardan para uso sin conexión, como exige su norma de uso.
 
 ### Figura muscular
 

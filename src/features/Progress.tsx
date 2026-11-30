@@ -14,11 +14,12 @@ import {
 } from '../domain/stats';
 import { clock, fmt1, fmtDate, fmtDateShort, relDay, setSummary } from '../lib/format';
 import { imagesFor } from '../lib/exerciseImages';
-import { useDoneWorkouts, useExerciseMap } from '../lib/hooks';
+import { useActivities, useDoneWorkouts, useExerciseMap } from '../lib/hooks';
 import { goBack, navigate } from '../lib/router';
 import { BarChart, LineChart } from '../ui/charts';
 import { Sheet, actionSheet, confirmDialog } from '../ui/dialogs';
 import { ExerciseImagesCompact, ExerciseThumbImage } from '../ui/ExerciseHelp';
+import { CardioSection } from './CardioProgress';
 import { BodyWeightCard, CalendarCard, MuscleCard } from './ProgressWidgets';
 import { ExerciseForm, ExercisePicker, fold } from '../ui/ExercisePicker';
 import { Icon } from '../ui/Icon';
@@ -41,6 +42,7 @@ function fmtRecord(kind: RecordKind, value: number): string {
 export function Progress() {
   const done = useDoneWorkouts();
   const exercises = useLiveQuery(() => db.exercises.toArray(), []);
+  const activities = useActivities();
   const [query, setQuery] = useState('');
   const [creating, setCreating] = useState(false);
 
@@ -57,7 +59,7 @@ export function Progress() {
       .sort((a, b) => b.count - a.count || a.exercise.name.localeCompare(b.exercise.name, 'es'));
   }, [done, exercises]);
 
-  if (!done || !exercises) return <Page title="Progreso">{null}</Page>;
+  if (!done || !exercises || !activities) return <Page title="Progreso">{null}</Page>;
 
   const q = fold(query.trim());
   const shown = q ? rows.filter((r) => fold(r.exercise.name).includes(q) || fold(r.exercise.muscle).includes(q)) : rows;
@@ -106,9 +108,10 @@ export function Progress() {
         />
       </div>
 
-      <CalendarCard done={done} />
+      <CalendarCard done={done} activities={activities} />
       <MuscleCard done={done} exercises={exerciseMap} />
       <BodyWeightCard />
+      <CardioSection activities={activities} />
 
       <h2 className="section-title">Ejercicios</h2>
       <label className="search">

@@ -1,11 +1,14 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useMemo, useState } from 'react';
 import { db } from '../db/db';
-import { uid, type Exercise, type Routine, type Workout } from '../db/schema';
+import { SPORTS, uid, type Activity, type Exercise, type Routine, type Sport, type Workout } from '../db/schema';
+import { totals } from '../domain/cardio';
 import { activityByDay, dayKey, weekStart, weekStreak } from '../domain/stats';
 import { lastDoneByRoutine, suggestRoutine } from '../domain/workout';
 import { daysBetween, relDay } from '../lib/format';
-import { useActiveWorkout, useDoneWorkouts, useExerciseMap, useSettings } from '../lib/hooks';
+import { fmtKm } from '../lib/cardioFormat';
+import { fmtNum } from '../lib/format';
+import { useActiveWorkout, useActivities, useDoneWorkouts, useExerciseMap, useSettings } from '../lib/hooks';
 import { navigate } from '../lib/router';
 import { actionSheet, confirmDialog } from '../ui/dialogs';
 import { ThumbStrip } from '../ui/ExerciseHelp';
@@ -50,14 +53,27 @@ const DAY_LETTERS = ['L', 'M', 'X', 'J', 'V', 'S', 'D'];
 const DAY_NAMES = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
 
 /** La semana en curso, de lunes a domingo, con los días entrenados marcados. */
-function WeekCard({ done }: { done: Workout[] }) {
+function WeekCard({
+  done,
+  activities,
+  goals,
+}: {
+  done: Workout[];
+  activities: Activity[];
+  goals: Partial<Record<Sport, number>>;
+}) {
   const now = new Date();
   const start = weekStart(now);
-  const days = useMemo(() => activityByDay(done), [done]);
-  const streak = useMemo(() => weekStreak(done), [done]);
+  const days = useMemo(() => activityByDay(done, activities), [done, activities]);
+  const streak = useMemo(() => weekStreak(done, new Date(), activities), [done, activities]);
   const today = dayKey(now);
-  const startIso = start.toISOString();
-  const count = done.filter((w) => new Date(w.startedAt).toISOString() >= startIso).length;
+  const startMs = start.getTime();
+  const count = [...done, ...activities].filter((x) => Date.parse(x.startedAt) >= startMs).length;
+  const tomorrow = new Date(now.getTime() + 86_400_000);
+  const goalRows = (Object.keys(goals) as Sport[]).flatMap((sport) => {
+    const km = goals[sport];
+    return km ? [{ sport, km, doneKm: totals(activities, start, tomorrow, sport).distanceM / 1000 }] : [];
+  });
 
   return (
     <div className="card stack">
@@ -65,7 +81,7 @@ function WeekCard({ done }: { done: Workout[] }) {
         <div className="grow">
           <div className="eyebrow">Esta semana</div>
           <div className="big-num">
-            {count} <small>{count === 1 ? 'entreno' : 'entrenos'}</small>
+            {count} <small>{count === 1 ? 'sesión' : 'sesiones'}</small>
           </div>
         </div>
         {streak > 1 && (
@@ -94,6 +110,19 @@ function WeekCard({ done }: { done: Workout[] }) {
           );
         })}
       </div>
+      {goalRows.map((g) => (
+        <div key={g.sport} className="stack" style={{ gap: 6 }}>
+          <div className="row small">
+            <span className="grow muted">{SPORTS[g.sport].label}: objetivo semanal</span>
+            <b style={{ fontVariantNumeric: 'tabular-nums' }}>
+              {fmtKm(g.doneKm * 1000)} / {fmtNum(g.km)} km
+            </b>
+          </div>
+          <div className="goal-bar" role="img" aria-label={`${fmtKm(g.doneKm * 1000)} de ${fmtNum(g.km)} kilómetros`}>
+            <span style={{ width: `${Math.min(100, (g.doneKm / g.km) * 100)}%` }} />
+          </div>
+        </div>
+      ))}
     </div>
   );
 }
@@ -119,12 +148,13 @@ export function Home() {
   const active = useActiveWorkout();
   const exercises = useExerciseMap();
   const settings = useSettings();
+  const activities = useActivities();
 
   const lastDone = useMemo(() => lastDoneByRoutine(done ?? []), [done]);
   const suggested = useMemo(() => suggestRoutine(routines ?? [], done ?? []), [routines, done]);
   const eyebrow = eyebrowFmt.format(new Date());
 
-  if (!routines || !done || !exercises || active === undefined) {
+  if (!routines || !done || !exercises || !activities || active === undefined) {
     return (
       <Page title="Fitness" eyebrow={eyebrow}>
         {null}
@@ -194,7 +224,9 @@ export function Home() {
         </div>
       )}
 
-      {done.length > 0 && <WeekCard done={done} />}
+      {done.length + activities.length > 0 && (
+        <WeekCard done={done} activities={activities} goals={settings.cardioGoalKm ?? {}} />
+      )}
 
       {!active && suggested && (
         <div className="card hero stack">

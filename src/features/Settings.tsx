@@ -21,6 +21,7 @@ export function Settings() {
       workouts: await db.workouts.where('status').equals('done').count(),
       routines: await db.routines.count(),
       exercises: await db.exercises.count(),
+      activities: await db.activities.count(),
     }),
     [],
   );
@@ -108,13 +109,17 @@ export function Settings() {
     if (!first) return;
     const second = await confirmDialog({ title: 'Última confirmación', message: 'No se puede deshacer.', confirmLabel: 'Sí, borrar todo', danger: true });
     if (!second) return;
-    await db.transaction('rw', [db.exercises, db.routines, db.workouts, db.settings, db.measurements], () =>
+    const tables = [db.exercises, db.routines, db.workouts, db.settings, db.measurements, db.activities, db.tracks, db.gear];
+    await db.transaction('rw', tables, () =>
       Promise.all([
         db.exercises.clear(),
         db.routines.clear(),
         db.workouts.clear(),
         db.settings.clear(),
         db.measurements.clear(),
+        db.activities.clear(),
+        db.tracks.clear(),
+        db.gear.clear(),
       ]),
     );
     restTimer.stop();
@@ -210,7 +215,9 @@ export function Settings() {
       <h2 className="section-title">Datos en este dispositivo</h2>
       <div className="card stack">
         <p>
-          {counts ? `${counts.workouts} entrenos · ${counts.routines} rutinas · ${counts.exercises} ejercicios` : '…'}
+          {counts
+            ? `${counts.workouts} entrenos · ${counts.activities} actividades de cardio · ${counts.routines} rutinas · ${counts.exercises} ejercicios`
+            : '…'}
         </p>
         {persisted !== null && (
           <p className="small muted">

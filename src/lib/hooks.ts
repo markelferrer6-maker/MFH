@@ -1,7 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useMemo, useState } from 'react';
 import { db } from '../db/db';
-import type { Exercise, Workout } from '../db/schema';
+import type { Activity, Exercise, Sport, Workout } from '../db/schema';
 
 /** Fuerza un render cada `ms` milisegundos y devuelve la hora actual. */
 export function useNow(ms: number, enabled = true): number {
@@ -31,6 +31,8 @@ export interface Settings {
   plates: number[];
   /** Peso corporal objetivo, en kg. */
   goalWeight?: number;
+  /** Objetivo de kilómetros semanales por deporte. */
+  cardioGoalKm?: Partial<Record<Sport, number>>;
   lastBackupAt?: string;
 }
 
@@ -93,4 +95,12 @@ export function useWakeLock(enabled: boolean): void {
       void lock?.release();
     };
   }, [enabled]);
+}
+
+/** Actividades de cardio, de la más reciente a la más antigua. */
+export function useActivities(): Activity[] | undefined {
+  return useLiveQuery(async () => {
+    const all = await db.activities.toArray();
+    return all.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+  }, []);
 }

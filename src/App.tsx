@@ -1,4 +1,5 @@
 import { useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
+import { ActivityDetail } from './features/Activity';
 import { Body } from './features/Body';
 import { Home } from './features/Home';
 import { History, WorkoutDetail } from './features/History';
@@ -24,6 +25,7 @@ export function App() {
   else if (section === 'history' && id) screen = <WorkoutDetail key={id} id={id} />;
   else if (section === 'exercise' && id) screen = <ExerciseDetail key={id} id={id} />;
   else if (section === 'body') screen = <Body />;
+  else if (section === 'activity' && id) screen = <ActivityDetail key={id} id={id} />;
   else {
     tabs = true;
     if (section === 'history') screen = <History />;
