@@ -63,10 +63,19 @@ describe('calendario y racha', () => {
   ];
   it('agrupa por día en hora local', () => {
     const days = activityByDay(ws);
-    expect(days.get('2026-11-25')).toEqual({ sets: 3, workoutIds: ['a', 'b'] });
+    expect(days.get('2026-11-25')).toEqual({ sets: 3, workoutIds: ['a', 'b'], activityIds: [], distanceM: 0 });
     expect(days.get(dayKey(new Date(2026, 10, 18)))?.sets).toBe(1);
     expect(days.has('2026-11-24')).toBe(false);
   });
+  it('el cardio también cuenta en el calendario y en la racha', () => {
+    const run = { id: 'r1', startedAt: at(2026, 11, 11), distanceM: 5000 };
+    const days = activityByDay(ws, [run, { id: 'r2', startedAt: at(2026, 11, 25, 7), distanceM: 3000 }]);
+    expect(days.get('2026-11-11')).toEqual({ sets: 0, workoutIds: [], activityIds: ['r1'], distanceM: 5000 });
+    expect(days.get('2026-11-25')).toMatchObject({ sets: 3, activityIds: ['r2'], distanceM: 3000 });
+    // La semana del 9 de noviembre no tenía fuerza; con una carrera, la racha sigue.
+    expect(weekStreak(ws, new Date(2026, 10, 27), [run])).toBe(4);
+  });
+
   it('cuenta semanas seguidas con entreno', () => {
     // 27-11-2026 es viernes: semanas del 23 y del 16 con entreno; la del 9 sin entreno.
     expect(weekStreak(ws, new Date(2026, 10, 27))).toBe(2);

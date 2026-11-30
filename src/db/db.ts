@@ -1,5 +1,5 @@
 import Dexie, { type EntityTable } from 'dexie';
-import type { Exercise, Measurement, Routine, Setting, Workout } from './schema';
+import type { Activity, Exercise, Gear, Measurement, Routine, Setting, Track, Workout } from './schema';
 
 export class MfhDB extends Dexie {
   exercises!: EntityTable<Exercise, 'id'>;
@@ -7,6 +7,9 @@ export class MfhDB extends Dexie {
   workouts!: EntityTable<Workout, 'id'>;
   settings!: EntityTable<Setting, 'key'>;
   measurements!: EntityTable<Measurement, 'id'>;
+  activities!: EntityTable<Activity, 'id'>;
+  tracks!: EntityTable<Track, 'id'>;
+  gear!: EntityTable<Gear, 'id'>;
 
   constructor(name = 'mfh') {
     super(name);
@@ -17,6 +20,7 @@ export class MfhDB extends Dexie {
       settings: 'key',
     });
     this.version(2).stores({ measurements: 'id, kind, date' });
+    this.version(3).stores({ activities: 'id, startedAt, sport, gearId', tracks: 'id', gear: 'id' });
   }
 }
 

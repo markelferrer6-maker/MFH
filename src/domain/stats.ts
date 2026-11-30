@@ -284,15 +284,33 @@ export function dayKey(d: Date): string {
 export interface DayActivity {
   sets: number;
   workoutIds: string[];
+  /** Actividades de cardio de ese día. */
+  activityIds: string[];
+  distanceM: number;
 }
 
-/** Actividad por día (hora local) de los entrenos terminados. */
-export function activityByDay(workouts: Workout[]): Map<string, DayActivity> {
+/** Lo mínimo de una actividad de cardio que hace falta para el calendario. */
+export interface CardioDay {
+  id: string;
+  startedAt: string;
+  distanceM: number;
+}
+
+/** Actividad por día (hora local): entrenos terminados y, si se pasan, actividades de cardio. */
+export function activityByDay(workouts: Workout[], cardio: CardioDay[] = []): Map<string, DayActivity> {
   const out = new Map<string, DayActivity>();
+  const empty = (): DayActivity => ({ sets: 0, workoutIds: [], activityIds: [], distanceM: 0 });
+  for (const a of cardio) {
+    const key = dayKey(new Date(a.startedAt));
+    const day = out.get(key) ?? empty();
+    day.activityIds.push(a.id);
+    day.distanceM += a.distanceM;
+    out.set(key, day);
+  }
   for (const w of workouts) {
     if (w.status !== 'done') continue;
     const key = dayKey(new Date(w.startedAt));
-    const day = out.get(key) ?? { sets: 0, workoutIds: [] };
+    const day = out.get(key) ?? empty();
     day.sets += workoutSetCount(w);
     day.workoutIds.push(w.id);
     out.set(key, day);
@@ -304,8 +322,9 @@ export function activityByDay(workouts: Workout[]): Map<string, DayActivity> {
  * Semanas seguidas con al menos un entreno. La semana en curso cuenta si ya tiene
  * entreno; si todavía no, la racha no se rompe hasta que termine.
  */
-export function weekStreak(workouts: Workout[], now = new Date()): number {
+export function weekStreak(workouts: Workout[], now = new Date(), cardio: CardioDay[] = []): number {
   const weeks = new Set<number>();
+  for (const a of cardio) weeks.add(weekStart(new Date(a.startedAt)).getTime());
   for (const w of workouts) if (w.status === 'done') weeks.add(weekStart(new Date(w.startedAt)).getTime());
   const cursor = weekStart(now);
   if (!weeks.has(cursor.getTime())) cursor.setDate(cursor.getDate() - 7);

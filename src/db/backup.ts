@@ -1,7 +1,11 @@
 import type { MfhDB } from './db';
 import type {
+  Activity,
+  BestEffort,
   Exercise,
   ExerciseType,
+  Gear,
+  GearKind,
   MeasureKind,
   Measurement,
   PlannedSet,
@@ -10,6 +14,9 @@ import type {
   RoutineExercise,
   SetType,
   Setting,
+  Split,
+  Sport,
+  Track,
   Workout,
   WorkoutExercise,
   WorkoutSet,
@@ -25,6 +32,10 @@ export interface Backup {
   settings: Setting[];
   /** Medidas corporales. Opcional: las copias antiguas no lo traen. */
   measurements?: Measurement[];
+  /** Cardio. Opcional: las copias antiguas no lo traen. */
+  activities?: Activity[];
+  tracks?: Track[];
+  gear?: Gear[];
 }
 
 export interface ImportResult {
@@ -37,12 +48,15 @@ export interface ImportResult {
 const LOCAL_ONLY_SETTINGS = new Set(['lastBackupAt']);
 
 export async function exportBackup(db: MfhDB, now = new Date()): Promise<Backup> {
-  const [exercises, routines, workouts, settings, measurements] = await Promise.all([
+  const [exercises, routines, workouts, settings, measurements, activities, tracks, gear] = await Promise.all([
     db.exercises.toArray(),
     db.routines.toArray(),
     db.workouts.toArray(),
     db.settings.toArray(),
     db.measurements.toArray(),
+    db.activities.toArray(),
+    db.tracks.toArray(),
+    db.gear.toArray(),
   ]);
   return {
     app: 'mfh',
@@ -53,6 +67,9 @@ export async function exportBackup(db: MfhDB, now = new Date()): Promise<Backup>
     workouts,
     settings: settings.filter((s) => !LOCAL_ONLY_SETTINGS.has(s.key)),
     measurements,
+    activities,
+    tracks,
+    gear,
   };
 }
 
@@ -62,6 +79,8 @@ const EXERCISE_TYPES: ExerciseType[] = ['weight_reps', 'reps', 'duration', 'dist
 const SET_TYPES: SetType[] = ['normal', 'warmup', 'dropset', 'failure'];
 // Solo tipos importados de ./schema: este módulo también se ejecuta desde Node en scripts/.
 const MEASURE_KINDS: MeasureKind[] = ['weight', 'fat', 'waist', 'chest', 'arm', 'thigh', 'hips'];
+const SPORT_KINDS: Sport[] = ['run', 'ride', 'walk', 'hike', 'other'];
+const GEAR_KIND_LIST: GearKind[] = ['shoes', 'bike', 'other'];
 
 function isObj(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -206,6 +225,80 @@ function parseWorkout(v: unknown, i: number): Workout {
   } satisfies Workout);
 }
 
+/* ---------- Cardio ---------- */
+
+function numbers(v: unknown, length?: number): number[] | undefined {
+  if (!Array.isArray(v) || !v.every((n) => typeof n === 'number' && Number.isFinite(n))) return undefined;
+  return length === undefined || v.length === length ? (v as number[]) : undefined;
+}
+
+function parseActivity(v: unknown): Activity | undefined {
+  if (!isObj(v) || typeof v.id !== 'string' || typeof v.name !== 'string') return undefined;
+  if (!SPORT_KINDS.includes(v.sport as Sport)) return undefined;
+  if (typeof v.startedAt !== 'string' || Number.isNaN(Date.parse(v.startedAt))) return undefined;
+  const distanceM = optNum(v.distanceM);
+  const elapsedSec = optNum(v.elapsedSec);
+  const movingSec = optNum(v.movingSec);
+  if (distanceM === undefined || elapsedSec === undefined || movingSec === undefined) return undefined;
+  const splits: Split[] = (Array.isArray(v.splits) ? v.splits : []).flatMap((s) => {
+    if (!isObj(s)) return [];
+    const km = optNum(s.km);
+    const d = optNum(s.distanceM);
+    const sec = optNum(s.sec);
+    if (km === undefined || d === undefined || sec === undefined) return [];
+    return [compact({ km, distanceM: d, sec, elevGainM: optNum(s.elevGainM), avgHr: optNum(s.avgHr) })];
+  });
+  const bests: BestEffort[] = (Array.isArray(v.bests) ? v.bests : []).flatMap((b) => {
+    if (!isObj(b)) return [];
+    const d = optNum(b.distanceM);
+    const sec = optNum(b.sec);
+    return d === undefined || sec === undefined ? [] : [{ distanceM: d, sec }];
+  });
+  return compact({
+    id: v.id,
+    sport: v.sport as Sport,
+    name: v.name,
+    startedAt: v.startedAt,
+    elapsedSec,
+    movingSec,
+    distanceM,
+    elevGainM: optNum(v.elevGainM),
+    avgHr: optNum(v.avgHr),
+    maxHr: optNum(v.maxHr),
+    avgCadence: optNum(v.avgCadence),
+    gearId: optStr(v.gearId),
+    notes: optStr(v.notes),
+    source: v.source === 'tcx' ? ('tcx' as const) : ('gpx' as const),
+    splits,
+    bests,
+  });
+}
+
+function parseTrack(v: unknown): Track | undefined {
+  if (!isObj(v) || typeof v.id !== 'string') return undefined;
+  const t = numbers(v.t);
+  if (!t || t.length < 2) return undefined;
+  const lat = numbers(v.lat, t.length);
+  const lon = numbers(v.lon, t.length);
+  const d = numbers(v.d, t.length);
+  if (!lat || !lon || !d) return undefined;
+  return compact({ id: v.id, t, lat, lon, d, ele: numbers(v.ele, t.length), hr: numbers(v.hr, t.length) });
+}
+
+function parseGear(v: unknown): Gear | undefined {
+  if (!isObj(v) || typeof v.id !== 'string' || typeof v.name !== 'string' || v.name === '') return undefined;
+  return compact({
+    id: v.id,
+    name: v.name,
+    kind: GEAR_KIND_LIST.includes(v.kind as GearKind) ? (v.kind as GearKind) : ('other' as const),
+    baseKm: optNum(v.baseKm),
+    retired: v.retired === true ? true : undefined,
+  });
+}
+
+const parseList = <T>(v: unknown, parse: (x: unknown) => T | undefined): T[] =>
+  Array.isArray(v) ? v.flatMap((x) => parse(x) ?? []) : [];
+
 /**
  * Comprueba que un JSON es una copia de MFH y devuelve una versión limpia.
  * Lanza un Error con un mensaje en español si no lo es.
@@ -237,6 +330,15 @@ export function validateBackup(data: unknown): Backup {
       })
     : [];
 
+  const gear = parseList(data.gear, parseGear);
+  const gearIds = new Set(gear.map((g) => g.id));
+  const activities = parseList(data.activities, parseActivity).map((a) => {
+    if (a.gearId === undefined || gearIds.has(a.gearId)) return a;
+    const { gearId: _unknown, ...rest } = a;
+    return rest;
+  });
+  const activityIds = new Set(activities.map((a) => a.id));
+
   const known = new Set(exercises.map((e) => e.id));
   for (const owner of [...routines, ...workouts]) {
     for (const ex of owner.exercises) {
@@ -254,6 +356,10 @@ export function validateBackup(data: unknown): Backup {
     workouts,
     settings,
     measurements,
+    activities,
+    // Un recorrido sin su actividad no sirve de nada.
+    tracks: parseList(data.tracks, parseTrack).filter((t) => activityIds.has(t.id)),
+    gear,
   };
 }
 
@@ -267,7 +373,8 @@ export async function importBackup(
   backup: Backup,
   mode: 'merge' | 'replace',
 ): Promise<ImportResult> {
-  await db.transaction('rw', [db.exercises, db.routines, db.workouts, db.settings, db.measurements], async () => {
+  const tables = [db.exercises, db.routines, db.workouts, db.settings, db.measurements, db.activities, db.tracks, db.gear];
+  await db.transaction('rw', tables, async () => {
     if (mode === 'replace') {
       await Promise.all([
         db.exercises.clear(),
@@ -275,6 +382,9 @@ export async function importBackup(
         db.workouts.clear(),
         db.settings.clear(),
         db.measurements.clear(),
+        db.activities.clear(),
+        db.tracks.clear(),
+        db.gear.clear(),
       ]);
       await db.settings.bulkPut(backup.settings);
     }
@@ -288,6 +398,9 @@ export async function importBackup(
     await db.routines.bulkPut(backup.routines);
     await db.workouts.bulkPut(workouts);
     await db.measurements.bulkPut(backup.measurements ?? []);
+    await db.gear.bulkPut(backup.gear ?? []);
+    await db.activities.bulkPut(backup.activities ?? []);
+    await db.tracks.bulkPut(backup.tracks ?? []);
   });
   return {
     exercises: backup.exercises.length,

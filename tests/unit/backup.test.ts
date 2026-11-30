@@ -72,9 +72,41 @@ describe('copia de seguridad', () => {
     expect((await other.routines.get('r1'))?.exercises[0].progression).toEqual({ repMin: 8, repMax: 10, increment: 2.5 });
   });
 
+  it('las actividades de cardio, sus recorridos y el material viajan en la copia', async () => {
+    const activity = { id: 'a1', sport: 'run' as const, name: 'Rodaje', startedAt: '2026-01-10T08:00:00.000Z', elapsedSec: 1500, movingSec: 1480, distanceM: 5000, elevGainM: 30, gearId: 'g1', source: 'gpx' as const, splits: [{ km: 1, distanceM: 1000, sec: 300 }], bests: [{ distanceM: 1000, sec: 290 }] };
+    const track = { id: 'a1', t: [0, 10], lat: [41.65, 41.651], lon: [-0.88, -0.88], d: [0, 111.2] };
+    const gear = { id: 'g1', name: 'Zapatillas azules', kind: 'shoes' as const, baseKm: 120 };
+    await db.activities.put(activity);
+    await db.tracks.put(track);
+    await db.gear.put(gear);
+    const json = JSON.stringify(await exportBackup(db));
+    const other = new MfhDB(`test-${n++}`);
+    await importBackup(other, validateBackup(JSON.parse(json)), 'replace');
+    expect(await other.activities.toArray()).toEqual([activity]);
+    expect(await other.tracks.toArray()).toEqual([track]);
+    expect(await other.gear.toArray()).toEqual([gear]);
+  });
+
+  it('descarta recorridos huérfanos o incoherentes y material desconocido', () => {
+    const base = { app: 'mfh', version: 1, exportedAt: '', exercises: [], routines: [], workouts: [], settings: [] };
+    const activity = { id: 'a1', sport: 'run', name: 'Rodaje', startedAt: '2026-01-10T08:00:00Z', elapsedSec: 10, movingSec: 10, distanceM: 100, gearId: 'no-existe', source: 'gpx', splits: [], bests: [] };
+    const clean = validateBackup({
+      ...base,
+      activities: [activity, { ...activity, id: 'a2', sport: 'yoga' }],
+      tracks: [
+        { id: 'a1', t: [0, 10], lat: [41, 41.1], lon: [0, 0], d: [0, 5] },
+        { id: 'otro', t: [0, 10], lat: [41, 41.1], lon: [0, 0], d: [0, 5] },
+        { id: 'a1', t: [0, 10], lat: [41], lon: [0, 0], d: [0, 5] },
+      ],
+    });
+    expect(clean.activities?.map((a) => a.id)).toEqual(['a1']);
+    expect(clean.activities?.[0]).not.toHaveProperty('gearId');
+    expect(clean.tracks).toHaveLength(1);
+  });
+
   it('acepta copias antiguas sin medidas y descarta medidas no válidas', () => {
     const old = { app: 'mfh', version: 1, exportedAt: '', exercises: [], routines: [], workouts: [], settings: [] };
-    expect(validateBackup(old).measurements).toEqual([]);
+    expect(validateBackup(old)).toMatchObject({ measurements: [], activities: [], tracks: [], gear: [] });
     const dirty = { ...old, measurements: [{ id: 'a', kind: 'altura', date: '2026-01-01', value: 180 }, { id: 'b', kind: 'weight', date: 'ayer', value: 80 }, { id: 'c', kind: 'weight', date: '2026-01-01T00:00:00Z', value: 80 }] };
     expect(validateBackup(dirty).measurements).toEqual([{ id: 'c', kind: 'weight', date: '2026-01-01T00:00:00Z', value: 80 }]);
   });

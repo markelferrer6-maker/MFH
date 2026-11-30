@@ -156,6 +156,80 @@ export interface Workout {
   exercises: WorkoutExercise[];
 }
 
+/* ---------- Cardio ---------- */
+
+export type Sport = 'run' | 'ride' | 'walk' | 'hike' | 'other';
+
+/** `pace`: el ritmo se muestra en min/km; si no, velocidad en km/h. */
+export const SPORTS: Record<Sport, { label: string; verb: string; pace: boolean }> = {
+  run: { label: 'Carrera', verb: 'Correr', pace: true },
+  ride: { label: 'Bici', verb: 'Bici', pace: false },
+  walk: { label: 'Caminata', verb: 'Caminar', pace: true },
+  hike: { label: 'Senderismo', verb: 'Senderismo', pace: true },
+  other: { label: 'Otra actividad', verb: 'Otro', pace: true },
+};
+
+export interface Split {
+  /** Número de kilómetro, empezando en 1. El último puede ser parcial. */
+  km: number;
+  distanceM: number;
+  /** Tiempo en movimiento del parcial, en segundos. */
+  sec: number;
+  elevGainM?: number;
+  avgHr?: number;
+}
+
+export interface BestEffort {
+  distanceM: number;
+  /** Mejor tiempo transcurrido sobre esa distancia dentro de la actividad. */
+  sec: number;
+}
+
+export interface Activity {
+  id: string;
+  sport: Sport;
+  name: string;
+  startedAt: string;
+  elapsedSec: number;
+  movingSec: number;
+  distanceM: number;
+  elevGainM?: number;
+  avgHr?: number;
+  maxHr?: number;
+  avgCadence?: number;
+  gearId?: string;
+  notes?: string;
+  source: 'gpx' | 'tcx';
+  splits: Split[];
+  bests: BestEffort[];
+}
+
+/** Recorrido simplificado de una actividad; `id` es el de la actividad. Vectores paralelos. */
+export interface Track {
+  id: string;
+  /** Segundos desde el inicio. */
+  t: number[];
+  lat: number[];
+  lon: number[];
+  /** Distancia acumulada en metros. */
+  d: number[];
+  ele?: number[];
+  hr?: number[];
+}
+
+export type GearKind = 'shoes' | 'bike' | 'other';
+
+export const GEAR_KINDS: Record<GearKind, string> = { shoes: 'Zapatillas', bike: 'Bici', other: 'Otro' };
+
+export interface Gear {
+  id: string;
+  name: string;
+  kind: GearKind;
+  /** Kilómetros que ya tenía antes de registrarlo en la app. */
+  baseKm?: number;
+  retired?: boolean;
+}
+
 export interface Setting {
   key: string;
   value: unknown;
