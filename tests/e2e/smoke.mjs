@@ -162,10 +162,6 @@ try {
   assert(true, `importa ${imported.workouts.length} entrenos, ${imported.routines.length} rutinas y ${imported.exercises.length} ejercicios`);
   await shot(page, 'ajustes');
 
-  // Controles de la pantalla de bloqueo (experimental): se activan aquí y se comprueban en el entreno.
-  await page.getByLabel(/Controles en la pantalla de bloqueo/).click();
-  await page.locator('input.switch:checked').and(page.getByLabel(/Controles en la pantalla de bloqueo/)).waitFor();
-
   console.log('Inicio');
   await page.getByRole('button', { name: 'Inicio' }).click();
   await page.getByRole('heading', { name: 'Rutinas' }).waitFor();
@@ -222,21 +218,6 @@ try {
   }
   await shot(page, 'entreno-descanso');
 
-  // Reproductor del sistema: tras el primer toque debe estar activo y describir el entreno.
-  await page.getByText('Controles de bloqueo activos').waitFor();
-  const media = () =>
-    page.evaluate(() => ({
-      title: navigator.mediaSession.metadata?.title,
-      artist: navigator.mediaSession.metadata?.artist,
-      state: navigator.mediaSession.playbackState,
-    }));
-  await page.waitForFunction(() => Boolean(navigator.mediaSession.metadata?.title));
-  const resting = await media();
-  assert(resting.title === firstExercise.name && resting.state === 'playing', `el reproductor del sistema muestra el ejercicio (${resting.title})`);
-  if (routine.exercises[0].restSeconds > 0) {
-    assert(/^Descanso · siguiente: /.test(resting.artist), `durante el descanso anuncia la siguiente serie (${resting.artist})`);
-  }
-
   // Escribir un valor con coma decimal en la segunda serie y marcarla.
   if (firstExercise.type === 'weight_reps' && (await first.locator('.set-input').count()) >= 4) {
     const kg = first.locator('.set-input').nth(2);
@@ -273,11 +254,7 @@ try {
   const doneAfterReload = await page.getByRole('button', { name: /Desmarcar la serie/ }).count();
   assert(doneAfterReload >= 1, `tras recargar siguen marcadas las series hechas (${doneAfterReload})`);
 
-  if (await page.getByRole('timer').count()) {
-    await page.getByRole('button', { name: 'Saltar' }).click();
-    await page.waitForFunction(() => /^(Serie|Calentamiento) \d/.test(navigator.mediaSession.metadata?.artist ?? ''));
-    assert(true, `sin descanso, el reproductor muestra la serie que toca (${(await media()).artist})`);
-  }
+  if (await page.getByRole('timer').count()) await page.getByRole('button', { name: 'Saltar' }).click();
   await page.getByRole('button', { name: 'Terminar', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Terminar', exact: true }).click();
   const updateRoutine = page.getByRole('button', { name: 'Dejarla como estaba' });
@@ -287,7 +264,6 @@ try {
     await updateRoutine.click();
   }
   await page.getByText('Duración').waitFor();
-  assert((await media()).title === undefined, 'al terminar el entreno se retira el reproductor del sistema');
   assert((await page.locator('.set-line').count()) === doneAfterReload, 'el entreno guardado solo contiene las series hechas');
   await shot(page, 'resumen');
 

@@ -4,7 +4,6 @@ import { importBackup, validateBackup } from '../db/backup';
 import { db, setSetting } from '../db/db';
 import { clock, fmtDate, relDay } from '../lib/format';
 import { useSettings } from '../lib/hooks';
-import { lockScreen, lockScreenSupported } from '../lib/lockScreen';
 import { restTimer } from '../lib/restTimer';
 import { actionSheet, confirmDialog } from '../ui/dialogs';
 import { Icon } from '../ui/Icon';
@@ -203,26 +202,6 @@ export function Settings() {
             </span>
           </span>
           <input className="switch" type="checkbox" checked={settings.sound} onChange={(e) => setSetting('sound', e.target.checked)} />
-        </label>
-        <label className="switch-row">
-          <span className="grow">
-            Controles en la pantalla de bloqueo (experimental)
-            <span className="small muted" style={{ display: 'block' }}>
-              {lockScreenSupported()
-                ? 'Muestra el ejercicio y la serie en el reproductor del iPhone bloqueado: ⏭ marca la serie, ⏮ la deshace. Ocupa el lugar de tu música: lo más probable es que Spotify u otra app se pare mientras esté activo.'
-                : 'Este navegador no ofrece el reproductor del sistema.'}
-            </span>
-          </span>
-          <input
-            className="switch"
-            type="checkbox"
-            checked={settings.lockScreen}
-            disabled={!lockScreenSupported()}
-            onChange={(e) => {
-              if (!e.target.checked) lockScreen.deactivate();
-              void setSetting('lockScreen', e.target.checked);
-            }}
-          />
         </label>
         <div className="switch-row">
           <span className="grow">Descanso por defecto</span>

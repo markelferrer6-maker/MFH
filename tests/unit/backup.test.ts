@@ -1,3 +1,4 @@
+import Dexie from 'dexie';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { MfhDB } from '../../src/db/db';
 import { exportBackup, importBackup, validateBackup, type Backup } from '../../src/db/backup';
@@ -134,6 +135,34 @@ describe('copia de seguridad', () => {
     await importBackup(db, validateBackup({ app: 'mfh', version: 1, exportedAt: '', exercises: [], routines: [], workouts: [], settings: [] }), 'replace');
     expect(await db.workouts.count()).toBe(0);
     expect(await db.exercises.count()).toBe(0);
+  });
+});
+
+describe('actualización de la base de datos', () => {
+  it('borra el ajuste de los controles de bloqueo retirados y conserva el resto', async () => {
+    const name = `test-${n++}`;
+    // Base de datos tal como la dejaba la versión anterior de la app.
+    const old = new Dexie(name);
+    old.version(3).stores({
+      exercises: 'id, name',
+      routines: 'id, order',
+      workouts: 'id, status, startedAt, routineId',
+      settings: 'key',
+      measurements: 'id, kind, date',
+      activities: 'id, startedAt, sport, gearId',
+      tracks: 'id',
+      gear: 'id',
+    });
+    await old.table('settings').bulkPut([
+      { key: 'lockScreen', value: true },
+      { key: 'sound', value: false },
+    ]);
+    await old.table('exercises').put(exercise);
+    old.close();
+
+    const upgraded = new MfhDB(name);
+    expect(await upgraded.settings.toArray()).toEqual([{ key: 'sound', value: false }]);
+    expect(await upgraded.exercises.count()).toBe(1);
   });
 });
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { db } from '../db/db';
 import type { Workout, WorkoutExercise } from '../db/schema';
 import {
@@ -10,14 +10,12 @@ import {
 } from '../domain/workout';
 import { clock } from '../lib/format';
 import { useDoneWorkouts, useExerciseMap, useNow, useSettings, useWakeLock } from '../lib/hooks';
-import { lockScreen, lockScreenSupported } from '../lib/lockScreen';
 import { restTimer } from '../lib/restTimer';
 import { goBack, navigate } from '../lib/router';
 import { actionSheet, confirmDialog, promptDialog } from '../ui/dialogs';
 import { ExerciseList } from '../ui/ExerciseList';
 import { Icon } from '../ui/Icon';
 import { Page } from '../ui/layout';
-import { syncLockScreen, WORKOUT_CHANGED } from './lockControls';
 
 export function WorkoutScreen() {
   // Se carga una vez y se edita en memoria; cada cambio se guarda al momento en la base de datos.
@@ -29,46 +27,21 @@ export function WorkoutScreen() {
   const now = useNow(1000);
   useWakeLock(settings.keepAwake && Boolean(workout));
 
-  const lockActive = useSyncExternalStore(lockScreen.subscribe, lockScreen.isActive);
-
   useEffect(() => {
     let alive = true;
-    const load = () =>
-      void db.workouts
-        .where('status')
-        .equals('active')
-        .first()
-        .then((w) => {
-          if (!alive) return;
-          current.current = w ?? null;
-          setWorkout(w ?? null);
-        });
-    load();
-    // Una serie marcada desde la pantalla de bloqueo cambia el entreno sin pasar por aquí.
-    window.addEventListener(WORKOUT_CHANGED, load);
+    void db.workouts
+      .where('status')
+      .equals('active')
+      .first()
+      .then((w) => {
+        if (!alive) return;
+        current.current = w ?? null;
+        setWorkout(w ?? null);
+      });
     return () => {
       alive = false;
-      window.removeEventListener(WORKOUT_CHANGED, load);
     };
   }, []);
-
-  // Controles de la pantalla de bloqueo: el audio solo puede arrancar con un toque del usuario,
-  // así que se activa con el primero que haga dentro del entreno.
-  const wantsLock = settings.lockScreen && lockScreenSupported() && Boolean(workout);
-  useEffect(() => {
-    if (!wantsLock) return;
-    const onTouch = () => {
-      if (lockScreen.isActive()) return;
-      void lockScreen.activate().then((ok) => {
-        if (ok) void syncLockScreen();
-      });
-    };
-    document.addEventListener('click', onTouch, true);
-    return () => document.removeEventListener('click', onTouch, true);
-  }, [wantsLock]);
-  useEffect(() => {
-    if (!settings.lockScreen) lockScreen.deactivate();
-  }, [settings.lockScreen]);
 
   if (workout === undefined || !exercises || !history) return <Page title="Entreno" back="/">{null}</Page>;
   if (workout === null) {
@@ -85,7 +58,7 @@ export function WorkoutScreen() {
   const update = (next: Workout) => {
     current.current = next;
     setWorkout(next);
-    void db.workouts.put(next).then(() => syncLockScreen());
+    void db.workouts.put(next);
   };
 
   const total = workout.exercises.reduce((n, e) => n + e.sets.length, 0);
@@ -94,7 +67,6 @@ export function WorkoutScreen() {
   const discard = async () => {
     await db.workouts.delete(workout.id);
     restTimer.stop();
-    lockScreen.deactivate();
     navigate('/', { replace: true });
   };
 
@@ -127,7 +99,6 @@ export function WorkoutScreen() {
     const finished = finishWorkout(current.current!);
     await db.workouts.put(finished);
     restTimer.stop();
-    lockScreen.deactivate();
 
     let routine = finished.routineId ? await db.routines.get(finished.routineId) : undefined;
     if (routine) {
@@ -204,11 +175,6 @@ export function WorkoutScreen() {
         </div>
       }
     >
-      {wantsLock && (
-        <p className={`chip ${lockActive ? 'accent' : 'warn'}`} style={{ alignSelf: 'flex-start' }} role="status">
-          {lockActive ? 'Controles de bloqueo activos' : 'Toca la pantalla para activar los controles de bloqueo'}
-        </p>
-      )}
       <ExerciseList
         items={workout.exercises}
         mode="active"

@@ -21,6 +21,8 @@ export class MfhDB extends Dexie {
     });
     this.version(2).stores({ measurements: 'id, kind, date' });
     this.version(3).stores({ activities: 'id, startedAt, sport, gearId', tracks: 'id', gear: 'id' });
+    // Los controles de la pantalla de bloqueo se retiraron: se borra el ajuste que dejaron guardado.
+    this.version(4).upgrade((tx) => tx.table('settings').delete('lockScreen'));
   }
 }
 
