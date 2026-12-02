@@ -290,3 +290,76 @@ export function syncProgression(routine: Routine, finished: Workout): Routine {
   });
   return changed ? { ...routine, exercises } : routine;
 }
+
+/* ---------- Siguiente serie (para marcar sin mirar la pantalla) ---------- */
+
+export interface SetRef {
+  exerciseIndex: number;
+  setIndex: number;
+}
+
+/**
+ * Orden natural en que se hacen las series. Dentro de una superserie se alterna:
+ * primera serie de cada ejercicio, luego la segunda de cada uno, etc.
+ */
+export function setOrder(w: Workout): SetRef[] {
+  const out: SetRef[] = [];
+  let i = 0;
+  while (i < w.exercises.length) {
+    const id = w.exercises[i].supersetId;
+    let j = i + 1;
+    if (id !== undefined) while (j < w.exercises.length && w.exercises[j].supersetId === id) j++;
+    const rounds = Math.max(...w.exercises.slice(i, j).map((e) => e.sets.length), 0);
+    for (let r = 0; r < rounds; r++) {
+      for (let k = i; k < j; k++) if (r < w.exercises[k].sets.length) out.push({ exerciseIndex: k, setIndex: r });
+    }
+    i = j;
+  }
+  return out;
+}
+
+/** La siguiente serie sin hacer, o undefined si están todas hechas. */
+export function pendingSet(w: Workout): SetRef | undefined {
+  return setOrder(w).find((r) => !w.exercises[r.exerciseIndex].sets[r.setIndex].done);
+}
+
+const replaceSet = (w: Workout, ref: SetRef, set: WorkoutSet): Workout => ({
+  ...w,
+  exercises: w.exercises.map((e, i) =>
+    i === ref.exerciseIndex ? { ...e, sets: e.sets.map((s, j) => (j === ref.setIndex ? set : s)) } : e,
+  ),
+});
+
+/**
+ * Marca como hecha la siguiente serie pendiente, rellenándola con su valor sugerido.
+ * `fieldsOf` dice qué campos registra el ejercicio (según su tipo).
+ */
+export function completeNextSet(
+  w: Workout,
+  fieldsOf: (exerciseId: string) => readonly (keyof SetValues)[],
+): { workout: Workout; ref: SetRef } | undefined {
+  const ref = pendingSet(w);
+  if (!ref) return undefined;
+  const exercise = w.exercises[ref.exerciseIndex];
+  const done = toggleSet(exercise.sets[ref.setIndex], fieldsOf(exercise.exerciseId));
+  return { workout: replaceSet(w, ref, done), ref };
+}
+
+/** Desmarca la última serie hecha según el orden natural. Conserva sus valores. */
+export function undoLastSet(w: Workout): { workout: Workout; ref: SetRef } | undefined {
+  const ref = setOrder(w)
+    .reverse()
+    .find((r) => w.exercises[r.exerciseIndex].sets[r.setIndex].done);
+  if (!ref) return undefined;
+  const set = w.exercises[ref.exerciseIndex].sets[ref.setIndex];
+  return { workout: replaceSet(w, ref, { ...set, done: false }), ref };
+}
+
+/** "Serie 2 de 4" o "Calentamiento 1 de 2", contando solo las series del mismo tipo de bloque. */
+export function setPosition(w: Workout, ref: SetRef): string {
+  const sets = w.exercises[ref.exerciseIndex].sets;
+  const warmup = sets[ref.setIndex].type === 'warmup';
+  const same = sets.map((s, i) => ({ s, i })).filter(({ s }) => (s.type === 'warmup') === warmup);
+  const n = same.findIndex(({ i }) => i === ref.setIndex) + 1;
+  return `${warmup ? 'Calentamiento' : 'Serie'} ${n} de ${same.length}`;
+}

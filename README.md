@@ -13,6 +13,7 @@ App de entrenamiento personal: rutinas, registro de series y progreso. Es una we
 - **Calendario** de entrenos con racha de semanas y **series por grupo muscular** con figura del cuerpo.
 - **Peso corporal y medidas** con gráfica y objetivo.
 - **Cardio** (carrera, bici, caminata): importación de archivos GPX y TCX de Garmin Connect o Strava, recorrido, ritmo, parciales por kilómetro, desnivel, pulsaciones, marcas personales, kilómetros por semana con objetivo y control del material.
+- **Controles en la pantalla de bloqueo** (experimental, se activa en Ajustes): el ejercicio y la serie en el reproductor del sistema, con ⏭ para marcar la serie y ⏮ para deshacerla.
 - **Historial** editable de todos los entrenos.
 - **Progreso** por ejercicio: peso máximo, 1RM estimado (fórmula de Epley), volumen y récords personales.
 - **Copia de seguridad** en un archivo JSON que exportas e importas cuando quieras.
@@ -81,6 +82,10 @@ python3 scripts/fetch-exercise-images.py
 ```
 
 Los ejercicios creados a mano en la app no tienen foto.
+
+### Controles en la pantalla de bloqueo
+
+Una app web no puede crear un panel propio en la pantalla de bloqueo de iOS. Como alternativa, `src/lib/lockScreen.ts` reproduce en bucle un sonido casi inaudible generado en memoria y usa la API Media Session para mostrar el ejercicio y la serie en el reproductor del sistema; `src/features/lockControls.ts` conecta sus botones con el entreno en curso. Limitaciones: ocupa el lugar de cualquier otra app de música, solo marca la serie con su valor sugerido y su comportamiento con el móvil bloqueado depende de la versión de iOS. Va desactivado por defecto.
 
 ### Cardio
 

@@ -24,6 +24,8 @@ export interface Settings {
   keepAwake: boolean;
   sound: boolean;
   defaultRest: number;
+  /** Controles del entreno en el reproductor de la pantalla de bloqueo (experimental). */
+  lockScreen: boolean;
   /** Sugerir el objetivo de cada serie con doble progresión. */
   autoProgression: boolean;
   /** Calculadora de discos: peso de la barra y discos disponibles. */
@@ -41,6 +43,7 @@ export const DEFAULT_SETTINGS: Settings = {
   sound: true,
   defaultRest: 90,
   autoProgression: true,
+  lockScreen: false,
   plateBar: 20,
   plates: [25, 20, 15, 10, 5, 2.5, 1.25],
 };
