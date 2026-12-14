@@ -88,6 +88,15 @@ Las actividades se importan desde Historial → Importar. `src/domain/gpx.ts` le
 
 El recorrido se dibuja en SVG y funciona sin conexión. "Ver sobre mapa" carga [Leaflet](https://leafletjs.com) (BSD-2-Clause) y teselas de [OpenStreetMap](https://www.openstreetmap.org/copyright) bajo demanda; las teselas no se guardan para uso sin conexión, como exige su norma de uso.
 
+### Spotify (prueba)
+
+Apartado experimental en Ajustes para comprobar si se puede manejar Spotify desde la app: conectar, ver qué suena y pausar o reanudar. La app no reproduce nada; envía órdenes a la API web de Spotify y la música sigue sonando en la app de Spotify.
+
+- Necesita Spotify Premium y una app de desarrollador de Spotify propia. Su *Redirect URI* es la dirección exacta de la app (Ajustes la muestra para copiarla) y su *Client ID* se pega en Ajustes: no está en el código.
+- El inicio de sesión es Authorization Code con PKCE, sin servidor ni clave secreta (`src/lib/spotify.ts`).
+- El Client ID y los accesos se guardan solo en `localStorage`, fuera de la base de datos: no van en las copias de seguridad.
+- Las pruebas usan un Spotify simulado. Que el Spotify real acepte las órdenes, y que el inicio de sesión vuelva a la app instalada en iOS, solo se puede comprobar en el móvil. Si Spotify vuelve a otro navegador, la página muestra el código para pegarlo a mano en la app.
+
 ### Figura muscular
 
 La figura de "Series por músculo" usa los trazados de [react-native-body-highlighter](https://www.npmjs.com/package/react-native-body-highlighter) (MIT, © 2022 ELABBASSI Hicham; licencia en `src/data/bodyMap.LICENSE`). `scripts/build-body-map.mjs` los extrae del paquete a `src/data/bodyMap.json`; la librería no se instala.

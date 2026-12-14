@@ -347,6 +347,108 @@ try {
   assert(exported.activities?.length === 1 && exported.tracks?.length === 1, 'la copia incluye la actividad de cardio y su recorrido');
   assert(/^fitness-copia-\d{4}-\d{2}-\d{2}\.json$/.test(download.suggestedFilename()), `nombre del archivo: ${download.suggestedFilename()}`);
 
+  console.log('Spotify (prueba, con un Spotify simulado)');
+  {
+    // Spotify simulado: comprueba el código de la app, no que el Spotify real lo acepte.
+    const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
+    const fake = { redirect: true, playing: true, reject: false, authorize: null, token: null, orders: [] };
+    await context.route('https://accounts.spotify.com/authorize**', (route) => {
+      const url = new URL(route.request().url());
+      fake.authorize = Object.fromEntries(url.searchParams);
+      const back = `${url.searchParams.get('redirect_uri')}?code=codigo-de-prueba&state=${url.searchParams.get('state')}`;
+      return route.fulfill({
+        contentType: 'text/html',
+        body: fake.redirect ? `<script>location.replace(${JSON.stringify(back)})</script>` : '<h1>Spotify simulado</h1>',
+      });
+    });
+    await context.route('https://accounts.spotify.com/api/token', (route) => {
+      fake.token = Object.fromEntries(new URLSearchParams(route.request().postData() ?? ''));
+      return route.fulfill({ headers: cors, contentType: 'application/json', body: JSON.stringify({ access_token: 'acceso', refresh_token: 'renovar', expires_in: 3600 }) });
+    });
+    await context.route('https://api.spotify.com/v1/**', (route) => {
+      const req = route.request();
+      if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+      const path = new URL(req.url()).pathname;
+      if (req.method() === 'GET') {
+        return route.fulfill({
+          headers: cors,
+          contentType: 'application/json',
+          body: JSON.stringify({ is_playing: fake.playing, item: { name: 'Canción de prueba', artists: [{ name: 'Grupo Inventado' }] }, device: { name: 'iPhone de prueba' } }),
+        });
+      }
+      if (fake.reject) {
+        return route.fulfill({ status: 403, headers: cors, contentType: 'application/json', body: JSON.stringify({ error: { status: 403, message: 'Player command failed: Restriction violated', reason: 'UNKNOWN' } }) });
+      }
+      fake.orders.push(`${req.method()} ${path} ${req.headers().authorization}`);
+      fake.playing = path.endsWith('/play');
+      return route.fulfill({ status: 204, headers: cors });
+    });
+
+    await page.getByRole('heading', { name: 'Spotify (prueba)' }).waitFor();
+    const expectedUri = APP_URL;
+    assert((await page.getByLabel(/Registra esta dirección/).inputValue()) === expectedUri, `muestra la dirección que hay que registrar: ${expectedUri}`);
+    assert(await page.getByRole('button', { name: 'Conectar con Spotify' }).isDisabled(), 'sin Client ID no se puede conectar');
+    await page.getByLabel(/Client ID/).fill('cliente-de-prueba');
+    await page.getByRole('heading', { name: 'Spotify (prueba)' }).scrollIntoViewIfNeeded();
+    await shot(page, 'spotify-sin-conectar');
+    await page.getByRole('button', { name: 'Conectar con Spotify' }).click();
+    await page.getByText('Conectado.').waitFor();
+    assert(fake.authorize.client_id === 'cliente-de-prueba' && fake.authorize.redirect_uri === expectedUri && fake.authorize.code_challenge_method === 'S256', 'pide permiso a Spotify con el Client ID, la dirección y PKCE');
+    assert(fake.token.code === 'codigo-de-prueba' && fake.token.grant_type === 'authorization_code' && fake.token.code_verifier?.length === 64, 'canjea el código de vuelta por los accesos');
+    assert(page.url() === `${APP_URL}#/settings`, `la dirección queda limpia, sin el código: ${page.url()}`);
+    await page.getByText('Canción de prueba').waitFor();
+    assert(/Sonando:[\s\S]*Canción de prueba · Grupo Inventado[\s\S]*En iPhone de prueba/.test(await page.getByRole('status', { name: 'Spotify' }).innerText()), 'muestra la canción, el artista y el dispositivo');
+    await shot(page, 'spotify-conectado');
+
+    await page.getByRole('button', { name: 'Pausar' }).click();
+    await page.getByRole('button', { name: 'Reanudar' }).waitFor();
+    assert(fake.orders.at(-1) === 'PUT /v1/me/player/pause Bearer acceso', 'Pausar envía la orden de pausa con el acceso');
+    await page.getByText('En pausa:').waitFor();
+    await page.getByRole('button', { name: 'Reanudar' }).click();
+    await page.getByRole('button', { name: 'Pausar' }).waitFor();
+    assert(fake.orders.at(-1) === 'PUT /v1/me/player/play Bearer acceso', 'Reanudar envía la orden de reproducir');
+
+    fake.reject = true;
+    await page.getByRole('button', { name: 'Pausar' }).click();
+    await page.getByText('Spotify respondió 403: Player command failed: Restriction violated · UNKNOWN').waitFor();
+    assert(await page.getByRole('button', { name: 'Pausar' }).isVisible(), 'si Spotify rechaza la orden, enseña su mensaje y no cambia el botón');
+    fake.reject = false;
+
+    await page.reload();
+    await page.getByText('Canción de prueba').waitFor();
+    assert(true, 'la conexión se conserva al recargar');
+    const stored = await page.evaluate(() => localStorage.getItem('mfh.spotify'));
+    assert(stored.includes('acceso') && stored.includes('cliente-de-prueba'), 'los accesos se guardan fuera de la base de datos');
+
+    await page.getByRole('button', { name: 'Desconectar' }).click();
+    await page.getByRole('button', { name: 'Conectar con Spotify' }).waitFor();
+    assert(!(await page.evaluate(() => localStorage.getItem('mfh.spotify'))).includes('acceso'), 'Desconectar borra los accesos y conserva el Client ID');
+
+    // Plan B: Spotify no devuelve a la app instalada, sino a otro navegador sin sus datos.
+    fake.redirect = false;
+    await page.getByRole('button', { name: 'Conectar con Spotify' }).click();
+    await page.getByRole('heading', { name: 'Spotify simulado' }).waitFor();
+    const other = await browser.newContext({ ...devices['iPhone 14'], locale: 'es-ES' });
+    const safari = await other.newPage();
+    await safari.goto(`${APP_URL}?code=codigo-manual&state=${fake.authorize.state}`);
+    await safari.getByText('Falta un paso.').waitFor();
+    assert((await safari.getByLabel('Código de Spotify').inputValue()) === 'codigo-manual', 'en otro navegador, enseña el código para copiarlo');
+    assert(safari.url() === `${APP_URL}#/settings`, 'y tampoco deja el código en la dirección');
+    await other.close();
+    await page.goto(`${APP_URL}#/settings`);
+    await page.getByLabel(/Pega el código de Spotify/).fill('codigo-manual');
+    await page.getByRole('button', { name: 'Terminar conexión' }).click();
+    await page.getByText('Canción de prueba').waitFor();
+    assert(fake.token.code === 'codigo-manual', 'pegando el código a mano también se conecta');
+    await page.getByRole('button', { name: 'Desconectar' }).click();
+    await page.getByRole('button', { name: 'Conectar con Spotify' }).waitFor();
+
+    const [again] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Exportar copia' }).click()]);
+    const text = readFileSync(await again.path(), 'utf8');
+    assert(!/spotify|cliente-de-prueba/i.test(text), 'nada de Spotify viaja en la copia de seguridad');
+    await context.unrouteAll();
+  }
+
   console.log('Sin conexión');
   await page.evaluate(() => navigator.serviceWorker.ready);
   await page.waitForFunction(() => navigator.serviceWorker.controller !== null, null, { timeout: 15000 }).catch(() => page.reload());

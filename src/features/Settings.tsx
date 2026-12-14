@@ -5,10 +5,12 @@ import { db, setSetting } from '../db/db';
 import { clock, fmtDate, relDay } from '../lib/format';
 import { useSettings } from '../lib/hooks';
 import { restTimer } from '../lib/restTimer';
+import { spotify } from '../lib/spotify';
 import { actionSheet, confirmDialog } from '../ui/dialogs';
 import { Icon } from '../ui/Icon';
 import { Page } from '../ui/layout';
 import { exportToFile } from './actions';
+import { SpotifyTest } from './SpotifyTest';
 
 declare const __BUILD_DATE__: string;
 
@@ -123,6 +125,7 @@ export function Settings() {
       ]),
     );
     restTimer.stop();
+    spotify.forget();
     setNotice({ ok: true, text: 'Datos borrados.' });
   };
 
@@ -211,6 +214,9 @@ export function Settings() {
           </button>
         </div>
       </div>
+
+      <h2 className="section-title">Spotify (prueba)</h2>
+      <SpotifyTest />
 
       <h2 className="section-title">Datos en este dispositivo</h2>
       <div className="card stack">
