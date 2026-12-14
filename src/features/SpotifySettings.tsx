@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { redirectUriFor, spotify, spotifyArrival, type Playback } from '../lib/spotify';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { redirectUriFor, spotify, spotifyArrival } from '../lib/spotify';
 import { Icon } from '../ui/Icon';
+import { usePlayer } from '../ui/MusicBar';
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -35,21 +36,18 @@ function CopyField({ label, value, rows = 2 }: { label: string; value: string; r
   );
 }
 
-/**
- * Prueba mínima del control de Spotify: conectar, ver qué suena y pausar o reanudar.
- * Sirve para comprobar en el iPhone que Spotify lo permite antes de construir nada más.
- */
-export function SpotifyTest() {
+/** Conexión con Spotify: registrar la app, conectar y desconectar. Los controles están en el entreno. */
+export function SpotifySettings() {
   const status = useSyncExternalStore(spotify.subscribe, spotify.status);
   const arrival = useSyncExternalStore(spotifyArrival.subscribe, spotifyArrival.get);
-  const [playback, setPlayback] = useState<Playback | null | undefined>(undefined);
+  const { playback } = usePlayer(status.connected);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState('');
   const card = useRef<HTMLDivElement>(null);
   const uri = redirectUriFor(window.location);
 
-  const run = useCallback(async (task: () => Promise<void>) => {
+  const run = async (task: () => Promise<void>) => {
     setBusy(true);
     setError(null);
     try {
@@ -59,14 +57,7 @@ export function SpotifyTest() {
     } finally {
       setBusy(false);
     }
-  }, []);
-
-  const refresh = useCallback(() => run(async () => setPlayback(await spotify.playback())), [run]);
-
-  useEffect(() => {
-    if (status.connected) void refresh();
-    else setPlayback(undefined);
-  }, [status.connected, refresh]);
+  };
 
   // Al volver de Spotify, este apartado es lo que hay que ver.
   useEffect(() => {
@@ -85,13 +76,6 @@ export function SpotifyTest() {
       setCode('');
     });
 
-  const toggle = () =>
-    run(async () => {
-      const playing = playback?.isPlaying === true;
-      await (playing ? spotify.pause() : spotify.resume());
-      setPlayback((p) => (p ? { ...p, isPlaying: !playing } : p));
-    });
-
   if (arrival?.kind === 'foreign') {
     return (
       <div className="card stack card-accent" ref={card}>
@@ -107,10 +91,16 @@ export function SpotifyTest() {
   return (
     <div className="card stack" ref={card}>
       <p className="small muted">
-        Experimental. Envía órdenes a tu Spotify por internet; la música sigue sonando en Spotify. Necesita Spotify Premium y
-        una app de desarrollador de Spotify a tu nombre.
+        Maneja la música desde la pantalla de entreno: anterior, pausa y siguiente. La app envía las órdenes a tu Spotify por
+        internet y la música sigue sonando en Spotify. Necesita Spotify Premium y una app de desarrollador de Spotify a tu
+        nombre.
       </p>
 
+      {status.expired && (
+        <p className="small" role="alert" style={{ color: 'var(--warn)' }}>
+          La conexión con Spotify ha caducado. Vuelve a conectar.
+        </p>
+      )}
       {arrival?.kind === 'failed' && (
         <p className="small" role="alert" style={{ color: 'var(--warn)' }}>
           No se pudo conectar. {arrival.message}
@@ -130,7 +120,7 @@ export function SpotifyTest() {
               {playback === undefined
                 ? 'Consultando…'
                 : playback === null
-                  ? 'Spotify no tiene ningún dispositivo activo. Pon algo a sonar en Spotify y pulsa Actualizar.'
+                  ? 'Ahora mismo no suena nada en Spotify.'
                   : playback.isPlaying
                     ? 'Sonando:'
                     : 'En pausa:'}
@@ -146,13 +136,8 @@ export function SpotifyTest() {
                 )}
               </p>
             )}
+            <p className="small muted">Los controles aparecen en la pantalla de entreno.</p>
           </div>
-          <button className="btn primary block" onClick={toggle} disabled={busy || !playback}>
-            {playback?.isPlaying ? 'Pausar' : 'Reanudar'}
-          </button>
-          <button className="btn block" onClick={refresh} disabled={busy}>
-            Actualizar
-          </button>
           <button className="btn danger block" onClick={() => spotify.disconnect()} disabled={busy}>
             Desconectar
           </button>

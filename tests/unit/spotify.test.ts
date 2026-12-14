@@ -92,7 +92,7 @@ describe('inicio de sesión', () => {
     const state = url.searchParams.get('state')!;
     expect(client.ownsCallback(state)).toBe(true);
     expect(client.ownsCallback('otro')).toBe(false);
-    expect(client.status()).toEqual({ clientId: 'cliente', connected: false, awaitingCode: true });
+    expect(client.status()).toEqual({ clientId: 'cliente', connected: false, awaitingCode: true, expired: false });
 
     await client.completeLogin(' codigo ');
     const sent = new URLSearchParams(calls[0].body);
@@ -104,7 +104,7 @@ describe('inicio de sesión', () => {
     expect(sent.get('redirect_uri')).toBe('https://ejemplo.test/app/');
     // El reto enviado al pedir permiso corresponde al verificador que se canjea.
     expect(await challengeFor(sent.get('code_verifier')!)).toBe(url.searchParams.get('code_challenge'));
-    expect(client.status()).toEqual({ clientId: 'cliente', connected: true, awaitingCode: false });
+    expect(client.status()).toEqual({ clientId: 'cliente', connected: true, awaitingCode: false, expired: false });
   });
 
   it('muestra el motivo que da Spotify si rechaza el código y permite reintentar', async () => {
@@ -112,7 +112,7 @@ describe('inicio de sesión', () => {
     client.setClientId('cliente');
     await client.beginLogin('https://ejemplo.test/app/');
     await expect(client.completeLogin('malo')).rejects.toThrow('Spotify respondió 400: invalid_grant · Invalid authorization code');
-    expect(client.status()).toEqual({ clientId: 'cliente', connected: false, awaitingCode: true });
+    expect(client.status()).toEqual({ clientId: 'cliente', connected: false, awaitingCode: true, expired: false });
   });
 
   it('no canjea nada sin un inicio de sesión a medias', async () => {
@@ -125,7 +125,7 @@ describe('inicio de sesión', () => {
   it('cambiar el Client ID cierra la sesión; desconectar lo conserva; olvidar lo borra todo', async () => {
     const { client, storage } = await connected(() => ({ status: 204 }));
     client.disconnect();
-    expect(client.status()).toEqual({ clientId: 'cliente', connected: false, awaitingCode: false });
+    expect(client.status()).toEqual({ clientId: 'cliente', connected: false, awaitingCode: false, expired: false });
     expect(storage.dump()).not.toContain('acceso-1');
     client.setClientId('otro');
     expect(client.status().clientId).toBe('otro');
@@ -154,7 +154,7 @@ describe('reproductor', () => {
       status: 200,
       body: { is_playing: true, item: { name: 'Canción', artists: [{ name: 'Uno' }, { name: 'Dos' }] }, device: { name: 'iPhone' } },
     }));
-    expect(await client.playback()).toEqual({ isPlaying: true, track: 'Canción', artists: 'Uno, Dos', device: 'iPhone' });
+    expect(await client.playback()).toEqual({ isPlaying: true, track: 'Canción', artists: 'Uno, Dos', device: 'iPhone', art: undefined });
     expect(calls[0]).toMatchObject({ url: 'https://api.spotify.com/v1/me/player', method: 'GET', auth: 'Bearer acceso-1' });
   });
 
@@ -163,14 +163,29 @@ describe('reproductor', () => {
     expect(await client.playback()).toBeNull();
   });
 
-  it('pausa y reanuda', async () => {
+  it('pausa, reanuda y cambia de canción', async () => {
     const { client, calls } = await connected(() => ({ status: 204 }));
     await client.pause();
     await client.resume();
+    await client.next();
+    await client.previous();
     expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
       'PUT https://api.spotify.com/v1/me/player/pause',
       'PUT https://api.spotify.com/v1/me/player/play',
+      'POST https://api.spotify.com/v1/me/player/next',
+      'POST https://api.spotify.com/v1/me/player/previous',
     ]);
+  });
+
+  it('elige la carátula más pequeña', async () => {
+    const { client } = await connected(() => ({
+      status: 200,
+      body: {
+        is_playing: false,
+        item: { name: 'Canción', album: { images: [{ url: 'https://img.test/640', width: 640 }, { url: 'https://img.test/64', width: 64 }, { url: 'https://img.test/300', width: 300 }] } },
+      },
+    }));
+    expect((await client.playback())?.art).toBe('https://img.test/64');
   });
 
   it('enseña el mensaje de Spotify cuando rechaza una orden', async () => {
@@ -241,7 +256,10 @@ describe('reproductor', () => {
     await client.completeLogin('codigo');
     advance(3600 * 1000);
     await expect(client.pause()).rejects.toThrow('invalid_grant · Refresh token revoked');
-    expect(client.status()).toEqual({ clientId: 'cliente', connected: false, awaitingCode: false });
+    expect(client.status()).toEqual({ clientId: 'cliente', connected: false, awaitingCode: false, expired: true });
+    // Desconectar a propósito, o volver a conectar, quita el aviso de caducada.
+    client.disconnect();
+    expect(client.status().expired).toBe(false);
   });
 
   it('sin conexión no llama a Spotify', async () => {

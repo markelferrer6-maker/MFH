@@ -10,7 +10,7 @@ import { actionSheet, confirmDialog } from '../ui/dialogs';
 import { Icon } from '../ui/Icon';
 import { Page } from '../ui/layout';
 import { exportToFile } from './actions';
-import { SpotifyTest } from './SpotifyTest';
+import { SpotifySettings } from './SpotifySettings';
 
 declare const __BUILD_DATE__: string;
 
@@ -215,8 +215,8 @@ export function Settings() {
         </div>
       </div>
 
-      <h2 className="section-title">Spotify (prueba)</h2>
-      <SpotifyTest />
+      <h2 className="section-title">Spotify</h2>
+      <SpotifySettings />
 
       <h2 className="section-title">Datos en este dispositivo</h2>
       <div className="card stack">

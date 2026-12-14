@@ -88,14 +88,16 @@ Las actividades se importan desde Historial → Importar. `src/domain/gpx.ts` le
 
 El recorrido se dibuja en SVG y funciona sin conexión. "Ver sobre mapa" carga [Leaflet](https://leafletjs.com) (BSD-2-Clause) y teselas de [OpenStreetMap](https://www.openstreetmap.org/copyright) bajo demanda; las teselas no se guardan para uso sin conexión, como exige su norma de uso.
 
-### Spotify (prueba)
+### Spotify
 
-Apartado experimental en Ajustes para comprobar si se puede manejar Spotify desde la app: conectar, ver qué suena y pausar o reanudar. La app no reproduce nada; envía órdenes a la API web de Spotify y la música sigue sonando en la app de Spotify.
+Con Spotify conectado en Ajustes, la pantalla de entreno muestra una barra con lo que suena y tres botones: anterior, pausa o reproducir, y siguiente (`src/ui/MusicBar.tsx`, `src/lib/spotifyPlayer.ts`). La app no reproduce nada; envía órdenes a la API web de Spotify y la música sigue sonando en la app de Spotify.
 
 - Necesita Spotify Premium y una app de desarrollador de Spotify propia. Su *Redirect URI* es la dirección exacta de la app (Ajustes la muestra para copiarla) y su *Client ID* se pega en Ajustes: no está en el código.
 - El inicio de sesión es Authorization Code con PKCE, sin servidor ni clave secreta (`src/lib/spotify.ts`).
 - El Client ID y los accesos se guardan solo en `localStorage`, fuera de la base de datos: no van en las copias de seguridad.
-- Las pruebas usan un Spotify simulado. Que el Spotify real acepte las órdenes, y que el inicio de sesión vuelva a la app instalada en iOS, solo se puede comprobar en el móvil. Si Spotify vuelve a otro navegador, la página muestra el código para pegarlo a mano en la app.
+- Mientras la barra está en pantalla se consulta a Spotify cada 5 segundos; con la app en segundo plano, no.
+- Si Spotify vuelve del inicio de sesión a otro navegador y no a la app instalada, la página muestra el código para pegarlo a mano en la app.
+- Las pruebas usan un Spotify simulado. Que el Spotify real acepte cada orden solo se puede comprobar en el móvil. Si la música lleva un rato en pausa, es posible que iOS haya dormido Spotify y haya que abrirlo para reanudar.
 
 ### Figura muscular
 

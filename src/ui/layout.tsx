@@ -4,6 +4,7 @@ import { useActiveWorkout, useNow } from '../lib/hooks';
 import { restTimer } from '../lib/restTimer';
 import { goBack, navigate } from '../lib/router';
 import { Icon, type IconName } from './Icon';
+import { MusicBar } from './MusicBar';
 
 export function Page({
   title,
@@ -141,11 +142,12 @@ function ActiveBar() {
   );
 }
 
-/** Barras fijas de abajo: descanso, entreno en curso y pestañas. */
+/** Barras fijas de abajo: música (solo en el entreno), descanso, entreno en curso y pestañas. */
 export function BottomBars({ section, tabs }: { section: string | undefined; tabs: boolean }) {
   return (
     <div className={`bottom${tabs ? '' : ' no-tabs'}`}>
       <div className="bottom-inner">
+        {section === 'workout' && <MusicBar />}
         <RestBar />
         {section !== 'workout' && <ActiveBar />}
         {tabs && <TabBar current={section} />}

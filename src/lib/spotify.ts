@@ -1,5 +1,5 @@
 /**
- * Control de Spotify desde la app (prueba).
+ * Control de Spotify desde la app.
  *
  * La app no reproduce nada: envía órdenes por internet a la API web de Spotify, y la música
  * sigue sonando en la app de Spotify. El inicio de sesión es "Authorization Code con PKCE":
@@ -45,6 +45,8 @@ interface Stored {
   clientId?: string;
   pending?: Pending;
   token?: Token;
+  /** La sesión se perdió sin que nadie la cerrara: caducó o Spotify retiró el permiso. */
+  expired?: boolean;
 }
 
 export interface Playback {
@@ -52,6 +54,8 @@ export interface Playback {
   track?: string;
   artists?: string;
   device?: string;
+  /** Dirección de la carátula más pequeña que ofrece Spotify. */
+  art?: string;
 }
 
 export interface SpotifyStatus {
@@ -59,6 +63,8 @@ export interface SpotifyStatus {
   connected: boolean;
   /** Se ha pedido el inicio de sesión y falta el código de vuelta. */
   awaitingCode: boolean;
+  /** Había conexión y se ha perdido sola: hay que volver a conectar. */
+  expired: boolean;
 }
 
 /** Error devuelto por Spotify, con su mensaje tal cual para poder diagnosticarlo. */
@@ -66,6 +72,8 @@ export class SpotifyError extends Error {
   constructor(
     readonly status: number,
     readonly detail: string,
+    /** Segundos que Spotify pide esperar antes de volver a llamar (respuesta 429). */
+    readonly retryAfter?: number,
   ) {
     super(`Spotify respondió ${status}: ${detail}`);
     this.name = 'SpotifyError';
@@ -135,7 +143,8 @@ async function errorFrom(res: Response): Promise<SpotifyError> {
   } catch {
     // No era JSON: se muestra el texto tal cual.
   }
-  return new SpotifyError(res.status, detail || 'sin más detalle');
+  const wait = Number(res.headers.get('Retry-After'));
+  return new SpotifyError(res.status, detail || 'sin más detalle', Number.isFinite(wait) && wait > 0 ? wait : undefined);
 }
 
 export function createSpotify(env: SpotifyEnv) {
@@ -187,7 +196,7 @@ export function createSpotify(env: SpotifyEnv) {
   const refresh = async (): Promise<Token> => {
     const stored = read();
     if (!stored.clientId || !stored.token?.refresh) {
-      write({ clientId: stored.clientId });
+      write({ clientId: stored.clientId, expired: true });
       throw new SpotifyError(401, 'la sesión ha caducado; vuelve a conectar');
     }
     try {
@@ -195,7 +204,7 @@ export function createSpotify(env: SpotifyEnv) {
       return saveToken(stored, body, stored.token.refresh);
     } catch (e) {
       // Spotify rechaza la renovación (permiso retirado o caducado): hay que volver a conectar.
-      if (e instanceof SpotifyError && e.status >= 400 && e.status < 500) write({ clientId: stored.clientId });
+      if (e instanceof SpotifyError && e.status >= 400 && e.status < 500) write({ clientId: stored.clientId, expired: true });
       throw e;
     }
   };
@@ -223,7 +232,12 @@ export function createSpotify(env: SpotifyEnv) {
     status(): SpotifyStatus {
       if (!snapshot) {
         const s = read();
-        snapshot = { clientId: s.clientId ?? '', connected: Boolean(s.token), awaitingCode: Boolean(s.pending) };
+        snapshot = {
+          clientId: s.clientId ?? '',
+          connected: Boolean(s.token),
+          awaitingCode: Boolean(s.pending),
+          expired: !s.token && s.expired === true,
+        };
       }
       return snapshot;
     },
@@ -284,14 +298,23 @@ export function createSpotify(env: SpotifyEnv) {
       if (res.status === 204) return null;
       const body = (await res.json().catch(() => null)) as {
         is_playing?: unknown;
-        item?: { name?: unknown; artists?: unknown } | null;
+        item?: { name?: unknown; artists?: unknown; album?: { images?: unknown } | null } | null;
         device?: { name?: unknown } | null;
       } | null;
       if (!body) return null;
       const artists = Array.isArray(body.item?.artists)
         ? (body.item.artists as { name?: unknown }[]).map((a) => a?.name).filter((n): n is string => typeof n === 'string')
         : [];
+      const images = Array.isArray(body.item?.album?.images)
+        ? (body.item.album.images as { url?: unknown; width?: unknown }[]).filter((i) => typeof i?.url === 'string')
+        : [];
+      // La más pequeña basta para la miniatura; si no dicen el tamaño, se toma la última.
+      const smallest = images.reduce<(typeof images)[number] | undefined>(
+        (best, i) => (!best || (typeof i.width === 'number' && typeof best.width === 'number' ? i.width < best.width : true) ? i : best),
+        undefined,
+      );
       return {
+        art: smallest?.url as string | undefined,
         isPlaying: body.is_playing === true,
         track: typeof body.item?.name === 'string' ? body.item.name : undefined,
         artists: artists.length ? artists.join(', ') : undefined,
@@ -305,6 +328,14 @@ export function createSpotify(env: SpotifyEnv) {
 
     async resume(): Promise<void> {
       await call('PUT', '/me/player/play');
+    },
+
+    async next(): Promise<void> {
+      await call('POST', '/me/player/next');
+    },
+
+    async previous(): Promise<void> {
+      await call('POST', '/me/player/previous');
     },
 
     /** Cierra la sesión pero conserva el Client ID. */

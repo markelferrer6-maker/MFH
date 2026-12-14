@@ -347,11 +347,16 @@ try {
   assert(exported.activities?.length === 1 && exported.tracks?.length === 1, 'la copia incluye la actividad de cardio y su recorrido');
   assert(/^fitness-copia-\d{4}-\d{2}-\d{2}\.json$/.test(download.suggestedFilename()), `nombre del archivo: ${download.suggestedFilename()}`);
 
-  console.log('Spotify (prueba, con un Spotify simulado)');
+  console.log('Spotify (con un Spotify simulado)');
   {
     // Spotify simulado: comprueba el código de la app, no que el Spotify real lo acepte.
     const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
-    const fake = { redirect: true, playing: true, reject: false, authorize: null, token: null, orders: [] };
+    const art = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#7aa80c"/></svg>')}`;
+    const tracks = [
+      { name: 'Canción de prueba', artists: [{ name: 'Grupo Inventado' }], album: { images: [{ url: art, width: 64 }] } },
+      { name: 'Segunda canción con un título bastante largo para la barra', artists: [{ name: 'Otro Grupo' }] },
+    ];
+    const fake = { redirect: true, playing: true, reject: false, expire: false, index: 0, authorize: null, token: null, orders: [] };
     await context.route('https://accounts.spotify.com/authorize**', (route) => {
       const url = new URL(route.request().url());
       fake.authorize = Object.fromEntries(url.searchParams);
@@ -363,33 +368,37 @@ try {
     });
     await context.route('https://accounts.spotify.com/api/token', (route) => {
       fake.token = Object.fromEntries(new URLSearchParams(route.request().postData() ?? ''));
+      if (fake.expire) return route.fulfill({ status: 400, headers: cors, contentType: 'application/json', body: JSON.stringify({ error: 'invalid_grant', error_description: 'Refresh token revoked' }) });
       return route.fulfill({ headers: cors, contentType: 'application/json', body: JSON.stringify({ access_token: 'acceso', refresh_token: 'renovar', expires_in: 3600 }) });
     });
     await context.route('https://api.spotify.com/v1/**', (route) => {
       const req = route.request();
       if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
       const path = new URL(req.url()).pathname;
+      if (fake.expire) return route.fulfill({ status: 401, headers: cors, contentType: 'application/json', body: JSON.stringify({ error: { status: 401, message: 'The access token expired' } }) });
       if (req.method() === 'GET') {
         return route.fulfill({
           headers: cors,
           contentType: 'application/json',
-          body: JSON.stringify({ is_playing: fake.playing, item: { name: 'Canción de prueba', artists: [{ name: 'Grupo Inventado' }] }, device: { name: 'iPhone de prueba' } }),
+          body: JSON.stringify({ is_playing: fake.playing, item: tracks[fake.index], device: { name: 'iPhone de prueba' } }),
         });
       }
       if (fake.reject) {
         return route.fulfill({ status: 403, headers: cors, contentType: 'application/json', body: JSON.stringify({ error: { status: 403, message: 'Player command failed: Restriction violated', reason: 'UNKNOWN' } }) });
       }
       fake.orders.push(`${req.method()} ${path} ${req.headers().authorization}`);
-      fake.playing = path.endsWith('/play');
+      if (path.endsWith('/next')) fake.index = Math.min(tracks.length - 1, fake.index + 1);
+      else if (path.endsWith('/previous')) fake.index = Math.max(0, fake.index - 1);
+      else fake.playing = path.endsWith('/play');
       return route.fulfill({ status: 204, headers: cors });
     });
 
-    await page.getByRole('heading', { name: 'Spotify (prueba)' }).waitFor();
+    await page.getByRole('heading', { name: 'Spotify', exact: true }).waitFor();
     const expectedUri = APP_URL;
     assert((await page.getByLabel(/Registra esta dirección/).inputValue()) === expectedUri, `muestra la dirección que hay que registrar: ${expectedUri}`);
     assert(await page.getByRole('button', { name: 'Conectar con Spotify' }).isDisabled(), 'sin Client ID no se puede conectar');
     await page.getByLabel(/Client ID/).fill('cliente-de-prueba');
-    await page.getByRole('heading', { name: 'Spotify (prueba)' }).scrollIntoViewIfNeeded();
+    await page.getByRole('heading', { name: 'Spotify', exact: true }).scrollIntoViewIfNeeded();
     await shot(page, 'spotify-sin-conectar');
     await page.getByRole('button', { name: 'Conectar con Spotify' }).click();
     await page.getByText('Conectado.').waitFor();
@@ -400,19 +409,69 @@ try {
     assert(/Sonando:[\s\S]*Canción de prueba · Grupo Inventado[\s\S]*En iPhone de prueba/.test(await page.getByRole('status', { name: 'Spotify' }).innerText()), 'muestra la canción, el artista y el dispositivo');
     await shot(page, 'spotify-conectado');
 
-    await page.getByRole('button', { name: 'Pausar' }).click();
-    await page.getByRole('button', { name: 'Reanudar' }).waitFor();
-    assert(fake.orders.at(-1) === 'PUT /v1/me/player/pause Bearer acceso', 'Pausar envía la orden de pausa con el acceso');
-    await page.getByText('En pausa:').waitFor();
-    await page.getByRole('button', { name: 'Reanudar' }).click();
-    await page.getByRole('button', { name: 'Pausar' }).waitFor();
-    assert(fake.orders.at(-1) === 'PUT /v1/me/player/play Bearer acceso', 'Reanudar envía la orden de reproducir');
+    // La barra de música vive en la pantalla de entreno.
+    assert((await page.getByRole('group', { name: 'Música' }).count()) === 0, 'fuera del entreno no hay barra de música');
+    await page.getByRole('button', { name: 'Inicio', exact: true }).click();
+    await page.locator('.card', { has: page.getByRole('heading', { name: routine.name, exact: true }) }).last().getByRole('button', { name: 'Empezar' }).click();
+    const bar = page.getByRole('group', { name: 'Música' });
+    await bar.getByText('Canción de prueba').waitFor();
+    assert((await bar.innerText()).includes('Grupo Inventado'), 'en el entreno, la barra muestra la canción y el artista');
+    assert(await bar.locator('.cover img').evaluate((img) => img.complete && img.naturalWidth > 0), 'y su carátula');
+    await shot(page, 'entreno-musica');
+
+    await bar.getByRole('button', { name: 'Pausar música' }).click();
+    await bar.getByRole('button', { name: 'Reproducir música' }).waitFor();
+    assert(fake.orders.at(-1) === 'PUT /v1/me/player/pause Bearer acceso', 'pausa: envía la orden con el acceso');
+    await bar.getByRole('button', { name: 'Reproducir música' }).click();
+    await bar.getByRole('button', { name: 'Pausar música' }).waitFor();
+    assert(fake.orders.at(-1) === 'PUT /v1/me/player/play Bearer acceso', 'reproducir: envía la orden');
+    await bar.getByRole('button', { name: 'Canción siguiente' }).click();
+    await bar.getByText('Segunda canción con un título').waitFor();
+    assert(fake.orders.at(-1) === 'POST /v1/me/player/next Bearer acceso', 'siguiente: envía la orden y la barra cambia de canción');
+    assert((await bar.locator('.cover img').count()) === 0, 'sin carátula muestra un icono');
+    const box = await bar.boundingBox();
+    assert(box.width <= 390 && (await bar.getByRole('button', { name: 'Canción siguiente' }).boundingBox()).x + 44 <= box.x + box.width, 'un título largo no saca los botones de la barra');
+    await bar.getByRole('button', { name: 'Canción anterior' }).click();
+    await bar.getByText('Canción de prueba').waitFor();
+    assert(fake.orders.at(-1) === 'POST /v1/me/player/previous Bearer acceso', 'anterior: envía la orden y vuelve la primera canción');
 
     fake.reject = true;
-    await page.getByRole('button', { name: 'Pausar' }).click();
-    await page.getByText('Spotify respondió 403: Player command failed: Restriction violated · UNKNOWN').waitFor();
-    assert(await page.getByRole('button', { name: 'Pausar' }).isVisible(), 'si Spotify rechaza la orden, enseña su mensaje y no cambia el botón');
+    await bar.getByRole('button', { name: 'Pausar música' }).click();
+    await bar.getByText('Spotify respondió 403: Player command failed: Restriction violated · UNKNOWN').waitFor();
+    assert(await bar.getByRole('button', { name: 'Pausar música' }).isVisible(), 'si Spotify rechaza la orden, la barra enseña su mensaje y no cambia el botón');
     fake.reject = false;
+
+    // La barra y la del descanso caben a la vez sin tapar el final de la página.
+    await page.getByRole('button', { name: /^Marcar hecha la serie/ }).first().click();
+    await page.getByRole('timer').waitFor();
+    const finishBtn = page.getByRole('button', { name: 'Terminar entreno' });
+    await finishBtn.scrollIntoViewIfNeeded();
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    const btnBox = await finishBtn.boundingBox();
+    const topOfBars = await page.locator('.bottom-inner > *').first().boundingBox();
+    assert(btnBox.y + btnBox.height <= topOfBars.y, `las barras no tapan «Terminar entreno» (${Math.round(btnBox.y + btnBox.height)} ≤ ${Math.round(topOfBars.y)})`);
+    await shot(page, 'entreno-musica-final');
+    await page.getByRole('button', { name: 'Saltar' }).click();
+
+    // Sesión caducada: Spotify rechaza el acceso y su renovación.
+    fake.expire = true;
+    await bar.getByText('Spotify se ha desconectado').waitFor({ timeout: 12000 });
+    assert(true, 'si la sesión caduca, la barra lo dice');
+    fake.expire = false;
+    await bar.getByRole('button', { name: 'Ajustes' }).click();
+    await page.getByText('La conexión con Spotify ha caducado').waitFor();
+    await page.getByRole('button', { name: 'Conectar con Spotify' }).click();
+    await page.getByText('Conectado.').waitFor();
+    assert(true, 'y se puede volver a conectar desde Ajustes');
+
+    // Se descarta el entreno de prueba para no alterar el resto.
+    await page.getByRole('button', { name: /Continuar/ }).click();
+    await page.getByRole('group', { name: 'Música' }).getByText('Canción de prueba').waitFor();
+    await page.getByRole('button', { name: 'Opciones del entreno' }).click();
+    await page.getByRole('button', { name: 'Descartar entreno' }).click();
+    await page.getByRole('button', { name: 'Descartar', exact: true }).click();
+    await page.getByRole('heading', { name: 'Rutinas' }).waitFor();
+    await page.getByRole('button', { name: 'Ajustes' }).click();
 
     await page.reload();
     await page.getByText('Canción de prueba').waitFor();
