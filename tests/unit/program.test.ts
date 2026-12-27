@@ -117,7 +117,7 @@ describe('buildProgram', () => {
     const [day] = buildProgram(input({ days: 5, minutes: 90 }), [], []);
     const list = candidates([], []);
     day.items.forEach((item, k) => {
-      for (const c of alternatives(list, day, k, 'both')) {
+      for (const c of alternatives(list, day, k, { gear: 'both', avoid: [] })) {
         expect(c.movement.pattern).toBe(item.pattern);
         expect(day.items.map((i) => i.exercise.id)).not.toContain(c.exercise.id);
       }
@@ -168,7 +168,7 @@ describe('garantías con todo combinado', () => {
       let program = buildProgram(input({ goal: 'strength', days, minutes: 60 }), library, history);
       const row = candidates(library, history).find((c) => c.exercise.id === 'remo')!;
       const d = program.findIndex((x) => x.items.some((i) => i.pattern === 'pullH' && i.exercise.id !== 'remo'));
-      if (d >= 0) program = swapItem(program, d, program[d].items.findIndex((i) => i.pattern === 'pullH'), row);
+      if (d >= 0) program = swapItem(program, d, program[d].items.findIndex((i) => i.pattern === 'pullH'), row, { goal: 'strength', minutes: 60 });
       const ranges = new Set(program.flatMap((x) => x.items).filter((i) => i.exercise.id === 'remo').map((i) => `${i.repMin}-${i.repMax}`));
       expect(ranges.size, `${days} días`).toBe(1);
     }

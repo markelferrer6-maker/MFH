@@ -5,8 +5,8 @@ import { folderOf, MAIN_GROUPS, movementOf, MOVEMENTS } from '../../src/data/mov
 import type { Exercise, Workout } from '../../src/db/schema';
 import { validateBackup } from '../../src/db/backup';
 import { currentPlace, normalizePlaces } from '../../src/domain/places';
-import { alternatives, AVOIDABLE, buildProgram, candidates, DAY_OPTIONS, estimateMinutes, GOALS, toRoutines, weeklyDays, type Goal, type ProgramInput } from '../../src/domain/program';
-import { CATALOG } from '../../src/lib/catalog';
+import { alternatives, AVOIDABLE, buildProgram, candidates, DAY_OPTIONS, estimateMinutes, GOALS, swapItem, toRoutines, weeklyDays, type Goal, type ProgramInput } from '../../src/domain/program';
+import { CATALOG, catalogNotInLibrary } from '../../src/lib/catalog';
 
 const ALL = Object.keys(EQUIPMENT) as Equipment[];
 const GOAL_IDS = Object.keys(GOALS) as Goal[];
@@ -44,6 +44,24 @@ describe('tabla de equipo', () => {
     expect(fits({ name: 'Inventado' }, new Set(ALL))).toBeUndefined();
     // Misma foto que el jalón de polea, pero es otra máquina.
     expect(fits({ name: 'Jalón', catalogId: 'jalon-iso' }, new Set(['latPulldown']))).toBe(false);
+  });
+  it('un banco inclinable vale de plano, pero no al revés', () => {
+    const incline = { name: 'Press inclinado', hevyTemplateId: '50DFDFAB' };
+    expect(fits(incline, new Set(['barbell', 'rack', 'bench']))).toBe(false);
+    expect(fits(incline, new Set(['barbell', 'rack', 'inclineBench']))).toBe(true);
+    expect(fits({ name: 'Press', catalogId: 'press-banca-barra' }, new Set(['barbell', 'rack', 'inclineBench']))).toBe(true);
+  });
+  it('de las plantillas de Hevy con foto orientativa se fía del nombre', () => {
+    const needs = (hevyTemplateId: string, name: string) => needsOf({ hevyTemplateId, name });
+    expect(needs('0EB695C9', 'Prensa Horizontal (Máquina)')).toEqual([['legPress']]);
+    expect(needs('1DF4A847', 'Iso-Lateral Row (Machine)')).toEqual([['rowMachine']]);
+    expect(needs('91FAFBA3', 'Remo en T (Máquina)')).toEqual([['tbarRow']]);
+    expect(needs('D5D0354D', 'Elevación Lateral (Máquina)')).toEqual([['lateralMachine']]);
+    expect(needs('5DA40761', 'Seated Calf Raise (Machine)')).toEqual([['seatedCalf']]);
+    expect(needs('08590920', 'Elevación de Piernas en Paralelas')).toEqual([['dipBars']]);
+    expect(needs('0EB695C9', 'Lo que sea')).toBeUndefined();
+    // Y no esconden del catálogo la prensa de siempre.
+    expect(catalogNotInLibrary([{ id: 'x', name: 'Otra', muscle: 'Cuádriceps', type: 'weight_reps', hevyTemplateId: '0EB695C9' }]).some((c) => c.id === 'prensa')).toBe(true);
   });
   it('saca del historial lo que se ha usado, y con eso se puede repetir todo', () => {
     const library: Exercise[] = CATALOG.map((c) => ({ id: c.id, name: c.name, muscle: c.muscle, type: c.type, catalogId: c.id }));
@@ -85,7 +103,10 @@ describe('programas con el equipo de un sitio', () => {
         expect(fits(x.exercise, here), `${label} ${x.exercise.name}`).toBe(true);
         expect(i.avoid, `${label} ${x.exercise.name}`).not.toContain(x.pattern);
         expect(movementOf(x.exercise)!.pattern).toBe(x.pattern);
-        for (const c of alternatives(list, day, k, i.gear)) expect(fits(c.exercise, here), `${label} alternativa ${c.exercise.name}`).toBe(true);
+        for (const c of alternatives(list, day, k, i)) {
+          expect(fits(c.exercise, here), `${label} alternativa ${c.exercise.name}`).toBe(true);
+          if (x.pattern !== c.movement.pattern) expect(i.avoid, `${label} alternativa ${c.exercise.name}`).not.toContain(c.movement.pattern);
+        }
       });
     }
     return program;
@@ -125,6 +146,27 @@ describe('programas con el equipo de un sitio', () => {
     expect(day.items[0].exercise.id).toBe('sq');
     // Sin haberla hecho nunca, se empieza por algo menos exigente.
     expect(buildProgram(input({ equipment: SMALL[0][1] }), library, [])[0].items[0].exercise.id).not.toBe('sq');
+  });
+  it('para ganar fuerza siempre hay algo pesado, también con poco', () => {
+    for (const [label, equipment] of SMALL) for (const days of DAY_OPTIONS) for (const minutes of [45, 60, 90]) {
+      const heavy = buildProgram(input({ goal: 'strength', days, minutes, equipment }), [], []).filter((d) => d.items.some((x) => x.repMin <= 6));
+      expect(heavy.length, `${label} ${days}d ${minutes}'`).toBeGreaterThanOrEqual(2);
+    }
+  });
+  it('al cambiar un ejercicio, las repeticiones son las del nuevo, y al volver, las de antes', () => {
+    const i = input({ goal: 'strength', days: 6, minutes: 60 });
+    const program = buildProgram(i, [], []);
+    const list = candidates([], []);
+    const pick = (id: string) => list.find((c) => c.exercise.catalogId === id)!;
+    const original = program[0].items[0];
+    const back = list.find((c) => c.exercise.id === original.exercise.id)!;
+    expect(original.repMin).toBe(4);
+    const light = swapItem(program, 0, 0, pick('flexiones'), i);
+    expect(light[0].items[0].repMin).toBe(8);
+    expect(swapItem(light, 0, 0, back, i)[0].items[0]).toEqual(original);
+    // Un aislamiento en un hueco pesado no se hace pesado.
+    const front = list.find((c) => c.movement.pattern === 'front')!;
+    expect(swapItem(program, 0, 0, front, i)[0].items[0]).toMatchObject({ repMin: 8, restSeconds: 90 });
   });
   it('sin peso no pide cuatro repeticiones', () => {
     for (const day of buildProgram(input({ goal: 'strength', days: 4, minutes: 60, equipment: [] }), [], [])) {

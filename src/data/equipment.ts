@@ -13,6 +13,7 @@ export const EQUIPMENT_GROUPS = [
       ezBar: 'Barra Z',
       dumbbell: 'Mancuernas',
       bench: 'Banco',
+      inclineBench: 'Banco inclinable',
       pullupBar: 'Barra de dominadas',
       dipBars: 'Paralelas',
       romanBench: 'Banco romano (lumbar)',
@@ -37,6 +38,7 @@ export const EQUIPMENT_GROUPS = [
       declinePress: 'Press declinado',
       pecDeck: 'Pec deck (aperturas y pájaros)',
       shoulderPress: 'Press de hombros',
+      lateralMachine: 'Elevación lateral en máquina',
       rowMachine: 'Remo en máquina',
       highRow: 'Remo alto',
       latMachine: 'Jalón de discos',
@@ -96,7 +98,8 @@ const all = (needs: Needs, folders: string[]): [string, Needs][] => folders.map(
  * El press de banca y la sentadilla con barra piden soportes: sin ellos no es seguro proponerlos.
  */
 export const NEEDS: Record<string, Needs> = Object.fromEntries([
-  ...all([['barbell', 'bench', 'rack']], ['Barbell_Bench_Press_-_Medium_Grip', 'Barbell_Incline_Bench_Press_-_Medium_Grip', 'Close-Grip_Barbell_Bench_Press']),
+  ...all([['barbell', 'bench', 'rack']], ['Barbell_Bench_Press_-_Medium_Grip', 'Close-Grip_Barbell_Bench_Press']),
+  ...all([['barbell', 'inclineBench', 'rack']], ['Barbell_Incline_Bench_Press_-_Medium_Grip']),
   ...all([['barbell', 'rack']], ['Barbell_Squat', 'Front_Barbell_Squat', 'Barbell_Lunge', 'Standing_Barbell_Calf_Raise', 'Standing_Military_Press']),
   ...all([['barbell', 'rack'], ['smith']], ['Inverted_Row']),
   ...all([['barbell', 'bench']], ['Barbell_Hip_Thrust']),
@@ -104,7 +107,8 @@ export const NEEDS: Record<string, Needs> = Object.fromEntries([
   ...all([['ezBar']], ['EZ-Bar_Curl']),
   ...all([['barbell']], ['Barbell_Deadlift', 'Romanian_Deadlift', 'Bent_Over_Barbell_Row', 'Bent_Over_Two-Arm_Long_Bar_Row', 'Barbell_Rear_Delt_Row', 'Barbell_Curl', 'Barbell_Shrug', 'Front_Plate_Raise']),
 
-  ...all([['dumbbell', 'bench']], ['Dumbbell_Bench_Press', 'Incline_Dumbbell_Press', 'Dumbbell_Flyes', 'Incline_Dumbbell_Flyes', 'Seated_Dumbbell_Press', 'One-Arm_Dumbbell_Row', 'Lying_Dumbbell_Tricep_Extension', 'Split_Squat_with_Dumbbells']),
+  ...all([['dumbbell', 'bench']], ['Dumbbell_Bench_Press', 'Dumbbell_Flyes', 'One-Arm_Dumbbell_Row', 'Lying_Dumbbell_Tricep_Extension', 'Split_Squat_with_Dumbbells']),
+  ...all([['dumbbell', 'inclineBench']], ['Incline_Dumbbell_Press', 'Incline_Dumbbell_Flyes', 'Seated_Dumbbell_Press']),
   ...all([['dumbbell']], ['Dumbbell_Shoulder_Press', 'Side_Lateral_Raise', 'Bent_Over_Two-Dumbbell_Row', 'Dumbbell_Bicep_Curl', 'Hammer_Curls', 'Standing_Dumbbell_Triceps_Extension', 'Dumbbell_One-Arm_Triceps_Extension', 'Goblet_Squat', 'Dumbbell_Lunges', 'Stiff-Legged_Dumbbell_Deadlift', 'Standing_Dumbbell_Calf_Raise', 'Dumbbell_Shrug']),
 
   ...all([['bench']], ['Bench_Dips', 'Push-Ups_With_Feet_Elevated', 'Incline_Push-Up', 'Flat_Bench_Lying_Leg_Raise']),
@@ -122,7 +126,8 @@ export const NEEDS: Record<string, Needs> = Object.fromEntries([
   ...all(LOW_PULLEY, ['Standing_Biceps_Cable_Curl', 'Cable_Hammer_Curls_-_Rope_Attachment', 'Standing_Low-Pulley_Deltoid_Raise', 'One-Legged_Cable_Kickback', 'Pull_Through', 'Cable_Rope_Overhead_Triceps_Extension']),
   ...all([['cable'], ['crossover']], ['Pallof_Press']),
 
-  ...all([['smith', 'bench']], ['Smith_Machine_Bench_Press', 'Smith_Machine_Incline_Bench_Press', 'Smith_Machine_Overhead_Shoulder_Press']),
+  ...all([['smith', 'bench']], ['Smith_Machine_Bench_Press']),
+  ...all([['smith', 'inclineBench']], ['Smith_Machine_Incline_Bench_Press', 'Smith_Machine_Overhead_Shoulder_Press']),
   ...all([['smith']], ['Smith_Machine_Squat']),
   ...all([['chestPress']], ['Machine_Bench_Press', 'Leverage_Chest_Press']),
   ...all([['inclinePress']], ['Leverage_Incline_Chest_Press']),
@@ -158,10 +163,39 @@ export const NEEDS: Record<string, Needs> = Object.fromEntries([
   ...all([['stairs']], ['Stairmaster']),
 ]);
 
-/** Ejercicios del catálogo cuya foto es orientativa y lleva otro material. */
+/** Ejercicios del catálogo que no llevan el material de su foto. */
 const NEEDS_BY_CATALOG_ID: Record<string, Needs> = {
   'jalon-iso': [['latMachine']],
   'hip-thrust-maquina': [['hipThrustMachine']],
+  'elevacion-lateral-maquina': [['lateralMachine']],
+  // Misma foto que el de barra Z, pero hecho con la recta.
+  'triceps-frances-barra': [['barbell', 'bench'], ['ezBar', 'bench']],
+};
+
+/**
+ * Plantillas de Hevy con foto orientativa: la foto da el movimiento y el nombre, el material.
+ * Si el nombre no lo aclara, no se sabe.
+ */
+function needsByName(name: string, folder: string): Needs | undefined {
+  const has = (r: RegExp): boolean => r.test(name);
+  if (has(/multipower|smith/i)) return [['smith']];
+  if (has(/\((barra|barbell)\)/i)) return [['barbell']];
+  if (has(/\((mancuernas?|dumbbell)\)/i)) return [['dumbbell']];
+  if (has(/paralelas|parallel/i)) return [['dipBars']];
+  if (has(/\((polea|cable)s?\)/i)) return folder === 'Leverage_Iso_Row' ? [['lowRow']] : folder === 'Triceps_Pushdown' ? PULLEY : LOW_PULLEY;
+  if (has(/m[áa]quina|machine|palanca|leverage/i)) {
+    if (folder === 'Leverage_Iso_Row') return has(/t[- ]?bar|\ben t\b/i) ? [['tbarRow']] : [['rowMachine']];
+    if (folder === 'Standing_Dumbbell_Calf_Raise') return has(/sentad|seated/i) ? [['seatedCalf']] : [['standingCalf']];
+    return MACHINE_BY_FOLDER[folder];
+  }
+  return undefined;
+}
+const MACHINE_BY_FOLDER: Record<string, Needs> = {
+  Leg_Press: [['legPress']],
+  Dip_Machine: [['dipMachine']],
+  Triceps_Pushdown: [['tricepsMachine']],
+  Side_Lateral_Raise: [['lateralMachine']],
+  Single_Leg_Glute_Bridge: [['hipThrustMachine']],
 };
 
 type Known = Pick<Exercise, 'name' | 'hevyTemplateId' | 'catalogId'>;
@@ -169,12 +203,8 @@ const HEVY = exerciseImages as Record<string, { id: string; approx?: boolean }>;
 
 /** Qué necesita un ejercicio, o undefined si no se sabe (creado a mano, o con foto de otro material). */
 export function needsOf(e: Known): Needs | undefined {
-  if (e.hevyTemplateId && HEVY[e.hevyTemplateId]?.approx) {
-    // La foto lleva otro material: solo se puede fiar uno del nombre.
-    if (/\((barra|barbell)\)/i.test(e.name)) return [['barbell']];
-    if (/\((mancuernas?|dumbbell)\)/i.test(e.name)) return [['dumbbell']];
-    return undefined;
-  }
+  const photo = e.hevyTemplateId ? HEVY[e.hevyTemplateId] : undefined;
+  if (photo?.approx) return needsByName(e.name, photo.id);
   if (e.catalogId && NEEDS_BY_CATALOG_ID[e.catalogId]) return NEEDS_BY_CATALOG_ID[e.catalogId];
   const folder = folderOf(e);
   return folder === undefined ? undefined : NEEDS[folder];
@@ -182,7 +212,9 @@ export function needsOf(e: Known): Needs | undefined {
 
 /** ¿Se puede hacer con este equipo? undefined si no se sabe qué necesita. */
 export function fits(e: Known, equipment: ReadonlySet<Equipment>): boolean | undefined {
-  return needsOf(e)?.some((option) => option.every((x) => equipment.has(x)));
+  // Un banco inclinable también se pone plano.
+  const has = (x: Equipment): boolean => equipment.has(x) || (x === 'bench' && equipment.has('inclineBench'));
+  return needsOf(e)?.some((option) => option.every(has));
 }
 
 /** Equipo que se ha ido usando y en cuántos entrenos, del más al menos usado. */

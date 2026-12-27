@@ -68,6 +68,8 @@ const SIMILAR: Partial<Record<Pattern, Pattern[]>> = {
 
 export interface ProgramItem {
   pattern: Pattern;
+  /** Puesto que se le dio en el día: los dos primeros son los que se hacen más pesados. */
+  slot: number;
   exercise: Exercise;
   /** Todavía no está en la biblioteca: se añade al guardar. */
   isNew: boolean;
@@ -223,8 +225,15 @@ const untried = (list: Candidate[], pattern: Pattern): Candidate[] =>
   list.filter((c) => c.movement.pattern === pattern && isDemanding(c));
 export const isDemanding = (c: Candidate): boolean => c.movement.hard === true && c.sessions === 0;
 
+const similarTo = (pattern: Pattern, avoid: Pattern[]): Pattern[] => (SIMILAR[pattern] ?? []).filter((p) => !avoid.includes(p));
+
 /** Otros ejercicios para el mismo hueco, sin los que ya están ese día. Los difíciles, al final. */
-export function alternatives(list: Candidate[], day: ProgramDay, index: number, gear: ProgramInput['gear']): Candidate[] {
+export function alternatives(
+  list: Candidate[],
+  day: ProgramDay,
+  index: number,
+  { gear, avoid }: Pick<ProgramInput, 'gear' | 'avoid'>,
+): Candidate[] {
   const inDay = new Set(day.items.map((i) => i.exercise.id));
   const { pattern } = day.items[index];
   const preferred = rank(list, pattern, gear);
@@ -233,25 +242,32 @@ export function alternatives(list: Candidate[], day: ProgramDay, index: number, 
   const same = [...preferred, ...rest, ...hard].filter((c) => !inDay.has(c.exercise.id));
   // Con poco equipo puede no haber otro igual: se ofrece lo que trabaja el mismo músculo.
   if (same.length > 0) return same;
-  return (SIMILAR[pattern] ?? []).flatMap((p) => rank(list, p, 'both')).filter((c) => !inDay.has(c.exercise.id));
+  return similarTo(pattern, avoid).flatMap((p) => rank(list, p, 'both')).filter((c) => !inDay.has(c.exercise.id));
 }
+
+/** Solo con el peso del cuerpo y al alcance de casi todos: flexiones sí, dominadas no. */
+const isUnloaded = (c: Candidate): boolean => c.exercise.type === 'reps' && !c.movement.hard;
 
 /** El mismo hueco con otro ejercicio: se ajusta si pasa de repeticiones a tiempo o al revés. */
 export function withExercise(item: ProgramItem, c: Candidate): ProgramItem {
   const { durationSec: _d, ...rest } = item;
-  const { pattern, hard } = c.movement;
+  const { pattern } = c.movement;
   // Sin peso, cuatro o seis repeticiones no son nada; en dominadas y fondos, sí.
-  if (c.exercise.type === 'reps' && !hard && rest.repMin < 8) Object.assign(rest, { repMin: 8, repMax: 12, restSeconds: Math.min(rest.restSeconds, 90) });
+  if (isUnloaded(c) && rest.repMin < 8) Object.assign(rest, { repMin: 8, repMax: 12, restSeconds: Math.min(rest.restSeconds, 90) });
   const timed = c.exercise.type === 'duration' || c.exercise.type === 'distance_duration';
   const time = pattern === 'cardio' ? cardioDose(c.exercise) : timed ? { durationSec: 30 } : {};
   return { ...rest, pattern, exercise: c.exercise, isNew: c.isNew, ...time };
 }
 
-/** Cambia un ejercicio. Si ya sale otro día, toma sus repeticiones y su descanso. */
-export function swapItem(program: ProgramDay[], d: number, k: number, c: Candidate): ProgramDay[] {
+/**
+ * Cambia un ejercicio: repeticiones y descanso son los del nuevo en ese hueco, o los que ya
+ * lleve si sale otro día. Las series se quedan, para no pasarse del tiempo.
+ */
+export function swapItem(program: ProgramDay[], d: number, k: number, c: Candidate, input: Pick<ProgramInput, 'goal' | 'minutes'>): ProgramDay[] {
   const twin = program.flatMap((day) => day.items).find((i) => i.exercise.id === c.exercise.id);
   const base = program[d].items[k];
-  const next = withExercise(twin ? { ...base, repMin: twin.repMin, repMax: twin.repMax, restSeconds: twin.restSeconds } : base, c);
+  const { repMin, repMax, restSeconds } = twin ?? doseFor(input.goal, c.movement.pattern, base.slot, input.minutes);
+  const next = withExercise({ ...base, repMin, repMax, restSeconds }, c);
   return program.map((day, i) => (i === d ? { ...day, items: day.items.map((x, j) => (j === k ? next : x)) } : day));
 }
 
@@ -274,35 +290,46 @@ export function buildProgram(input: ProgramInput, library: Exercise[], history: 
 
   // 1. La semana entera, sin mirar el tiempo.
   // Un ejercicio repetido lleva siempre las mismas repeticiones: su historial es uno solo.
-  const doses = new Map<string, Dose>();
-  const days: ProgramDay[] = keys.map((key) => {
-    const { name, slots } = DAYS[key];
-    const items: ProgramItem[] = [];
-    for (const slot of slots) {
-      const pattern = avoided(slot);
+  // Manda el día en que sale antes: si no, lo pesado de uno sería accesorio por culpa de otro.
+  const first = new Map<string, number>();
+  const chosen = keys.map((key) => {
+    const { name, slots: patterns } = DAYS[key];
+    const picked: Candidate[] = [];
+    for (const wanted of patterns) {
+      const pattern = avoided(wanted);
       if (!pattern) continue;
       // Misma foto = casi el mismo ejercicio: no se ponen dos el mismo día.
-      const taken = new Set(items.map((i) => folderOf(i.exercise)));
+      const taken = new Set(picked.map((c) => folderOf(c.exercise)));
       const free = (c: Candidate): boolean => !taken.has(folderOf(c.exercise));
       let choice = rank(list, pattern, gear, used).find(free);
       if (!choice && input.equipment) {
         // Primero, el mismo movimiento aunque sea exigente; después, otro que trabaje lo mismo.
-        const similar = (SIMILAR[pattern] ?? []).filter((p) => !input.avoid.includes(p));
-        choice = untried(list, pattern).find(free) ?? similar.flatMap((p) => rank(list, p, gear, used)).find(free);
+        choice = untried(list, pattern).find(free) ?? similarTo(pattern, input.avoid).flatMap((p) => rank(list, p, gear, used)).find(free);
       }
       if (!choice) continue;
-      const dose = doses.get(choice.exercise.id) ?? doseFor(input.goal, choice.movement.pattern, items.length, input.minutes);
-      doses.set(choice.exercise.id, dose);
-      items.push(withExercise({ pattern, exercise: choice.exercise, isNew: choice.isNew, ...dose }, choice));
+      picked.push(choice);
     }
-    for (const i of items) used.add(i.exercise.id);
-    return { name, items };
+    // Lo que se hace sin peso no gasta uno de los puestos pesados.
+    const slots = picked.map((_, k) => picked.slice(0, k).filter((c) => !isUnloaded(c)).length);
+    picked.forEach(({ exercise: { id } }, k) => {
+      used.add(id);
+      first.set(id, Math.min(slots[k], first.get(id) ?? slots[k]));
+    });
+    return { name, picked, slots };
   });
+  const days: ProgramDay[] = chosen.map(({ name, picked, slots }) => ({
+    name,
+    items: picked.map((c, k) => {
+      const { pattern } = c.movement;
+      const dose = doseFor(input.goal, pattern, first.get(c.exercise.id)!, input.minutes);
+      return withExercise({ pattern, slot: slots[k], exercise: c.exercise, isNew: c.isNew, ...dose }, c);
+    }),
+  }));
 
   // 2. El cardio reserva su sitio antes de recortar.
   const machine = wantsCardio(input) ? rank(list, 'cardio', 'both')[0] : undefined;
   const cardio: ProgramItem | undefined = machine && {
-    pattern: 'cardio', exercise: machine.exercise, isNew: machine.isNew, repMin: 1, repMax: 1, ...cardioDose(machine.exercise),
+    pattern: 'cardio', slot: CORE_SLOTS, exercise: machine.exercise, isNew: machine.isNew, repMin: 1, repMax: 1, ...cardioDose(machine.exercise),
   };
   const budget = input.minutes * 60 - WARMUP_SEC - (cardio ? itemSec(cardio) : 0);
 

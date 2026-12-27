@@ -33,9 +33,15 @@ const fold = (s: string): string =>
 export function catalogNotInLibrary(library: Exercise[]): CatalogEntry[] {
   const ids = new Set(library.map((e) => e.catalogId).filter(Boolean));
   const names = new Set(library.map((e) => fold(e.name)));
-  const hevy = exerciseImages as Record<string, { id: string }>;
-  const fromHevy = new Set(library.map((e) => (e.hevyTemplateId ? hevy[e.hevyTemplateId]?.id : undefined)));
-  return CATALOG.filter((c) => !ids.has(c.id) && !names.has(fold(c.name)) && !(c.basic && fromHevy.has(c.image)));
+  const hevy = exerciseImages as Record<string, { id: string; approx?: boolean }>;
+  // Con foto orientativa el material es otro: ese ejercicio no sustituye al del catálogo.
+  const fromHevy = new Set(
+    library.flatMap((e) => {
+      const photo = e.hevyTemplateId ? hevy[e.hevyTemplateId] : undefined;
+      return photo && !photo.approx ? [photo.id] : [];
+    }),
+  );
+  return CATALOG.filter((c) => !ids.has(c.id) && !names.has(fold(c.name)) && !(c.basic && c.image && fromHevy.has(c.image)));
 }
 
 export function exerciseFromCatalog(entry: CatalogEntry, id: string): Exercise {

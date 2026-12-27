@@ -815,5 +815,13 @@
     "type": "weight_reps",
     "image": "Standing_Leg_Curl",
     "basic": true
+  },
+  {
+    "id": "elevacion-lateral-maquina",
+    "name": "Elevación Lateral (Máquina)",
+    "muscle": "Hombros",
+    "type": "weight_reps",
+    "image": "Side_Lateral_Raise",
+    "approx": true
   }
 ]

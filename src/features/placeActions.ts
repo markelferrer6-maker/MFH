@@ -42,12 +42,17 @@ export async function renamePlace(place: Place): Promise<void> {
 }
 
 export async function removePlace(place: Place): Promise<void> {
-  let before: Places | undefined;
+  let index = 0;
+  let wasCurrent = false;
   await patchPlaces((p) => {
-    before = p;
+    index = p.list.findIndex((x) => x.id === place.id);
+    wasCurrent = p.current === place.id;
     return { list: p.list.filter((x) => x.id !== place.id), current: p.current === place.id ? null : p.current };
   });
-  toast({ text: `${place.name} borrado`, detail: 'Tus rutinas y entrenos siguen igual.', icon: 'trash', action: { label: 'Deshacer', run: () => void setSetting('places', before) } });
+  // Solo se repone lo borrado: lo que se haya cambiado después se queda.
+  const undo = () =>
+    patchPlaces((p) => ({ list: p.list.toSpliced(index, 0, place), current: wasCurrent && p.current === null ? place.id : p.current }));
+  toast({ text: `${place.name} borrado`, detail: 'Tus rutinas y entrenos siguen igual.', icon: 'trash', action: { label: 'Deshacer', run: () => void undo() } });
 }
 
 /** Elegir sitio desde una hoja. Devuelve false si se cierra sin elegir. */

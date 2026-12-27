@@ -151,7 +151,7 @@ export function ProgramBuilder() {
   const swap = (d: number, k: number) => {
     const day = program![d];
     const item = day.items[k];
-    const others = alternatives(list, day, k, input.gear);
+    const others = alternatives(list, day, k, input);
     void openSheet(`En vez de ${item.exercise.name}`, (close) => (
       <>
         {others.length === 0 && <p className="sheet-msg">No hay otro ejercicio para este movimiento.</p>}
@@ -161,7 +161,7 @@ export function ProgramBuilder() {
               className="list-item"
               key={c.exercise.id}
               onClick={() => {
-                setProgram((p) => swapItem(p!, d, k, c));
+                setProgram((p) => swapItem(p!, d, k, c, input));
                 close();
               }}
             >
