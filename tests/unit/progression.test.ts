@@ -11,7 +11,7 @@ import {
   buildWorkoutFromRoutine,
   rememberProgression,
   routineFromWorkout,
-  syncProgression,
+  syncSlots,
 } from '../../src/domain/workout';
 
 const P = { repMin: 8, repMax: 10, increment: 2.5 };
@@ -108,10 +108,10 @@ describe('progresión al empezar un entreno', () => {
   it('lleva a la rutina los cambios de progresión hechos durante el entreno', () => {
     const saved = rememberProgression(routine, w);
     const edited: Workout = { ...w, exercises: [{ ...w.exercises[0], progression: { repMin: 6, repMax: 8, increment: 5 } }] };
-    expect(syncProgression(saved, edited).exercises[0].progression).toEqual({ repMin: 6, repMax: 8, increment: 5 });
+    expect(syncSlots(saved, edited).exercises[0].progression).toEqual({ repMin: 6, repMax: 8, increment: 5 });
     const off: Workout = { ...w, exercises: [{ ...w.exercises[0], progression: null }] };
-    expect(syncProgression(saved, off).exercises[0].progression).toBeNull();
-    expect(syncProgression(saved, w)).toBe(saved);
+    expect(syncSlots(saved, off).exercises[0].progression).toBeNull();
+    expect(syncSlots(saved, w)).toBe(saved);
   });
 
   it('recalcula los objetivos al cambiar la progresión a mitad de entreno', () => {

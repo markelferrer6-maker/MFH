@@ -6,7 +6,7 @@ import {
   finishWorkout,
   routineFromWorkout,
   structureDiffers,
-  syncProgression,
+  syncSlots,
 } from '../domain/workout';
 import { clock } from '../lib/format';
 import { useDoneWorkouts, useExerciseMap, useNow, useSettings, useWakeLock } from '../lib/hooks';
@@ -103,7 +103,7 @@ export function WorkoutScreen() {
     let routine = finished.routineId ? await db.routines.get(finished.routineId) : undefined;
     if (routine) {
       // Los ajustes de progresión cambiados durante el entreno se guardan siempre en la rutina.
-      const synced = syncProgression(routine, finished);
+      const synced = syncSlots(routine, finished);
       if (synced !== routine) await db.routines.put(synced);
       routine = synced;
     }

@@ -1,5 +1,5 @@
 import Dexie, { type EntityTable } from 'dexie';
-import type { Activity, Exercise, Gear, Measurement, Routine, Setting, Track, Workout } from './schema';
+import type { Activity, Exercise, Gear, Measurement, Routine, Setting, Snapshot, Track, Workout } from './schema';
 
 export class MfhDB extends Dexie {
   exercises!: EntityTable<Exercise, 'id'>;
@@ -10,6 +10,7 @@ export class MfhDB extends Dexie {
   activities!: EntityTable<Activity, 'id'>;
   tracks!: EntityTable<Track, 'id'>;
   gear!: EntityTable<Gear, 'id'>;
+  snapshots!: EntityTable<Snapshot, 'id'>;
 
   constructor(name = 'mfh') {
     super(name);
@@ -23,6 +24,7 @@ export class MfhDB extends Dexie {
     this.version(3).stores({ activities: 'id, startedAt, sport, gearId', tracks: 'id', gear: 'id' });
     // Los controles de la pantalla de bloqueo se retiraron: se borra el ajuste que dejaron guardado.
     this.version(4).upgrade((tx) => tx.table('settings').delete('lockScreen'));
+    this.version(5).stores({ snapshots: 'id, createdAt' });
   }
 }
 

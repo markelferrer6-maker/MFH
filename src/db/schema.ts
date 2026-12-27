@@ -152,6 +152,8 @@ export interface Workout {
   startedAt: string;
   finishedAt?: string;
   status: 'active' | 'done';
+  /** Solo en un entreno en curso: cuándo se marcó la última serie, por si se olvida terminarlo. */
+  lastSetAt?: string;
   notes?: string;
   exercises: WorkoutExercise[];
 }
@@ -228,6 +230,17 @@ export interface Gear {
   /** Kilómetros que ya tenía antes de registrarlo en la app. */
   baseKm?: number;
   retired?: boolean;
+}
+
+/** Copia automática guardada en el propio dispositivo. */
+export interface Snapshot {
+  /** Día ("2026-12-27") o un nombre fijo para las que se hacen antes de sobrescribir datos. */
+  id: string;
+  createdAt: string;
+  /** La copia en JSON, sin los recorridos de cardio. */
+  data: string;
+  workouts: number;
+  routines: number;
 }
 
 export interface Setting {

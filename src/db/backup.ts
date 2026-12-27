@@ -220,6 +220,7 @@ function parseWorkout(v: unknown, i: number): Workout {
     startedAt: isoDate(v.startedAt, `${where} (startedAt)`),
     finishedAt: v.finishedAt === undefined ? undefined : isoDate(v.finishedAt, `${where} (finishedAt)`),
     status,
+    lastSetAt: status === 'active' && typeof v.lastSetAt === 'string' && !Number.isNaN(Date.parse(v.lastSetAt)) ? v.lastSetAt : undefined,
     notes: optStr(v.notes),
     exercises,
   } satisfies Workout);

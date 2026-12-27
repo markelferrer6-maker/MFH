@@ -1,4 +1,5 @@
 import {
+  TYPE_FIELDS,
   uid,
   type Exercise,
   type ExerciseType,
@@ -45,33 +46,32 @@ export function lastPerformance(workouts: Workout[], exerciseId: string, before?
  * Prepara las series de un ejercicio para un entreno nuevo.
  * Cada serie queda vacía, con la última vez como referencia (`prev`) y un valor
  * sugerido (`hint`): lo de la última vez o, si no hay, lo planificado en la rutina.
+ * El calentamiento se compara con el calentamiento y el trabajo con el trabajo: si solo
+ * un día hubo calentamiento, su peso no debe acabar sugerido en la primera serie buena.
  */
 export function buildSets(
   planned: PlannedSet[],
   previous: WorkoutSet[],
   progress?: { type: ExerciseType; progression: Progression | null | undefined },
 ): WorkoutSet[] {
-  const count = planned.length > 0 ? planned.length : Math.max(previous.length, 1);
-  const out: WorkoutSet[] = [];
-  for (let i = 0; i < count; i++) {
-    const plan = planned[i];
-    const prev = previous[i];
-    const set: WorkoutSet = { type: plan?.type ?? prev?.type ?? 'normal', done: false };
-    if (prev) {
-      set.prev = { ...pickValues(prev), ...(prev.rpe !== undefined ? { rpe: prev.rpe } : {}) };
-    }
-    const type = plan?.type ?? prev?.type ?? 'normal';
+  const isWarmup = (s: PlannedSet) => s.type === 'warmup';
+  const queues = { warmup: previous.filter(isWarmup), work: previous.filter((s) => !isWarmup(s)) };
+  // Sin plan se repite la estructura de la última vez.
+  const structure: PlannedSet[] = planned.length > 0 ? planned : previous.length > 0 ? previous : [{ type: 'normal' }];
+  return structure.map((plan) => {
+    const prev = queues[isWarmup(plan) ? 'warmup' : 'work'].shift();
+    const set: WorkoutSet = { type: plan.type, done: false };
+    if (prev) set.prev = { ...pickValues(prev), ...(prev.rpe !== undefined ? { rpe: prev.rpe } : {}) };
     const fromPrev =
       prev && hasValues(prev)
-        ? progress?.progression && type !== 'warmup'
+        ? progress?.progression && !isWarmup(plan)
           ? suggestNext(pickValues(prev), progress.progression, progress.type)
           : pickValues(prev)
         : undefined;
-    const hint = fromPrev ?? (plan ? pickValues(plan) : {});
+    const hint = fromPrev ?? pickValues(plan);
     if (hasValues(hint)) set.hint = hint;
-    out.push(set);
-  }
-  return out;
+    return set;
+  });
 }
 
 export function buildExercise(
@@ -129,6 +129,42 @@ export function toggleSet(set: WorkoutSet, fields: readonly (keyof SetValues)[])
   return next;
 }
 
+/** ¿Tiene la serie lo mínimo para contar? El peso puede faltar (sin lastre); lo demás no. */
+export function isComplete(type: ExerciseType, s: SetValues): boolean {
+  switch (type) {
+    case 'weight_reps':
+    case 'reps':
+      return (s.reps ?? 0) > 0;
+    case 'duration':
+      return (s.durationSec ?? 0) > 0;
+    case 'distance_duration':
+      return (s.distanceM ?? 0) > 0 || (s.durationSec ?? 0) > 0;
+  }
+}
+
+/**
+ * Marca como hecha una serie, con lo sugerido donde no se haya escrito nada.
+ * Si se ha usado otro peso que el previsto, las series siguientes que esperaban ese mismo
+ * peso pasan a sugerir el nuevo; las que no tenían nada sugerido, lo que se acaba de hacer.
+ * Devuelve undefined si le faltan datos: no se guardan series vacías.
+ */
+export function completeSet(sets: WorkoutSet[], index: number, type: ExerciseType): WorkoutSet[] | undefined {
+  const set = sets[index];
+  if (!set) return undefined;
+  const marked = toggleSet({ ...set, done: false }, TYPE_FIELDS[type]);
+  if (!isComplete(type, marked)) return undefined;
+  const expected = set.hint?.weightKg;
+  return sets.map((s, j) => {
+    if (j === index) return marked;
+    if (j < index || s.done || marked.type === 'warmup' || s.type === 'warmup') return s;
+    if (!s.hint) return { ...s, hint: pickValues(marked) };
+    if (marked.weightKg !== undefined && marked.weightKg !== expected && s.hint.weightKg === expected) {
+      return { ...s, hint: { ...s.hint, weightKg: marked.weightKg } };
+    }
+    return s;
+  });
+}
+
 /** Serie nueva al final de un ejercicio: copia el tipo y sugiere los valores de la anterior. */
 export function nextSet(sets: WorkoutSet[]): WorkoutSet {
   const last = sets[sets.length - 1];
@@ -155,7 +191,8 @@ export function finishWorkout(w: Workout, now = new Date()): Workout {
         }),
     }))
     .filter((e) => e.sets.length > 0);
-  return { ...w, status: 'done', finishedAt: w.finishedAt ?? now.toISOString(), exercises };
+  const { lastSetAt: _lastSetAt, ...rest } = w;
+  return { ...rest, status: 'done', finishedAt: w.finishedAt ?? now.toISOString(), exercises };
 }
 
 export function doneSetCount(w: Workout): number {
@@ -210,19 +247,19 @@ export function lastDoneByRoutine(workouts: Workout[]): Map<string, string> {
 
 /**
  * Rutina sugerida: la que lleva más tiempo sin hacerse entre las que se han hecho
- * alguna vez en los últimos `windowDays` días. Así una rutina abandonada no se
- * sugiere eternamente. Si ninguna cumple, no hay sugerencia.
+ * alguna vez en los `windowDays` días anteriores al último entreno. Así una rutina
+ * abandonada no se sugiere eternamente, y tras un parón se retoma donde se dejó.
  */
 export function suggestRoutine(
   routines: Routine[],
   workouts: Workout[],
-  now = new Date(),
   windowDays = 14,
 ): Routine | undefined {
   const last = lastDoneByRoutine(workouts);
-  const limit = new Date(now.getTime() - windowDays * 86_400_000).toISOString();
+  const latest = routines.map((r) => last.get(r.id) ?? '').reduce((a, b) => (a > b ? a : b), '');
+  if (!latest) return undefined;
+  const limit = new Date(Date.parse(latest) - windowDays * 86_400_000).toISOString();
   const candidates = routines.filter((r) => (last.get(r.id) ?? '') >= limit);
-  if (candidates.length < 2) return undefined;
   return candidates.reduce((a, b) => (last.get(a.id)! <= last.get(b.id)! ? a : b));
 }
 
@@ -260,33 +297,146 @@ export function normalizeSupersets<T extends { supersetId?: number }>(items: T[]
   });
 }
 
-/** ¿El entreno terminado tiene otros ejercicios, superseries o series que la rutina? */
-export function structureDiffers(routine: Routine, finished: Workout): boolean {
-  if (routine.exercises.length !== finished.exercises.length) return true;
-  return routine.exercises.some((re, i) => {
-    const we = finished.exercises[i];
+interface Structure {
+  exercises: { exerciseId: string; supersetId?: number; sets: { type: PlannedSet['type'] }[] }[];
+}
+
+/** ¿Hay otros ejercicios, otro orden, otras superseries u otras series? No mira pesos ni repeticiones. */
+export function structureDiffers(a: Structure, b: Structure): boolean {
+  if (a.exercises.length !== b.exercises.length) return true;
+  return a.exercises.some((x, i) => {
+    const y = b.exercises[i];
     return (
-      re.exerciseId !== we.exerciseId ||
-      re.supersetId !== we.supersetId ||
-      re.sets.length !== we.sets.length ||
-      re.sets.some((s, j) => s.type !== we.sets[j].type)
+      x.exerciseId !== y.exerciseId ||
+      x.supersetId !== y.supersetId ||
+      x.sets.length !== y.sets.length ||
+      x.sets.some((s, j) => s.type !== y.sets[j].type)
     );
   });
 }
 
+/** Para cada ejercicio del entreno, su posición en la rutina (-1 si no estaba). Un ejercicio repetido se empareja por orden. */
+function slotsInRoutine(routine: Routine, workout: Workout): number[] {
+  const used = new Set<number>();
+  return workout.exercises.map((e) => {
+    const i = routine.exercises.findIndex((r, k) => !used.has(k) && r.exerciseId === e.exerciseId);
+    if (i >= 0) used.add(i);
+    return i;
+  });
+}
+
 /**
- * Lleva a la rutina los cambios de progresión hechos durante el entreno (rango, incremento
- * o desactivarla), aunque no se actualice el resto de la rutina.
- * Devuelve la misma rutina si no cambia nada.
+ * Lleva a la rutina los ajustes hechos durante el entreno (descanso y progresión),
+ * aunque no se guarde nada más. Devuelve la misma rutina si no cambia nada.
  */
-export function syncProgression(routine: Routine, finished: Workout): Routine {
+export function syncSlots(routine: Routine, workout: Workout): Routine {
+  const exercises = [...routine.exercises];
   let changed = false;
-  const exercises = routine.exercises.map((re) => {
-    const we = finished.exercises.find((e) => e.exerciseId === re.exerciseId);
-    if (!we || we.progression === undefined) return re;
-    if (JSON.stringify(we.progression) === JSON.stringify(re.progression ?? undefined)) return re;
+  slotsInRoutine(routine, workout).forEach((slot, i) => {
+    if (slot < 0) return;
+    const re = exercises[slot];
+    const we = workout.exercises[i];
+    const progression = we.progression === undefined ? re.progression : we.progression;
+    if (re.restSeconds === we.restSeconds && JSON.stringify(progression) === JSON.stringify(re.progression)) return;
     changed = true;
-    return { ...re, progression: we.progression };
+    exercises[slot] = { ...re, restSeconds: we.restSeconds, ...(progression !== undefined ? { progression } : {}) };
   });
   return changed ? { ...routine, exercises } : routine;
+}
+
+/**
+ * La rutina con los cambios de hoy: orden, ejercicios nuevos o quitados y series de más o de menos.
+ * Lo que solo se ha saltado se conserva: un ejercicio sin series hechas queda como estaba, un
+ * ejercicio nuevo que no se llegó a hacer no entra, y si sustituía a otro vuelve el original.
+ * Hay que pasarle el entreno ANTES de cerrarlo, porque al cerrarlo se borra lo que no se hizo.
+ */
+export function mergeIntoRoutine(routine: Routine, workout: Workout, now = new Date()): Routine {
+  const slots = slotsInRoutine(routine, workout);
+  const missing = new Set(routine.exercises.map((_, i) => i).filter((i) => !slots.includes(i)));
+  const exercises: RoutineExercise[] = [];
+  let lastSlot = -1;
+  workout.exercises.forEach((we, i) => {
+    const slot = slots[i];
+    const done = we.sets.some((s) => s.done);
+    if (slot < 0 && !done) {
+      const original = [...missing].find((k) => k > lastSlot);
+      if (original !== undefined) {
+        missing.delete(original);
+        lastSlot = original;
+        exercises.push(routine.exercises[original]);
+      }
+      return;
+    }
+    const original = slot >= 0 ? routine.exercises[slot] : undefined;
+    if (slot >= 0) lastSlot = slot;
+    else {
+      // Un ejercicio nuevo hecho ocupa el sitio del que sustituye: ese ya no se restaura.
+      const replaced = [...missing].find((k) => k > lastSlot);
+      if (replaced !== undefined) {
+        missing.delete(replaced);
+        lastSlot = replaced;
+      }
+    }
+    const { supersetId: _id, notes: _notes, ...base } = original ?? {
+      exerciseId: we.exerciseId,
+      restSeconds: we.restSeconds,
+      sets: [],
+    };
+    const planned = original?.sets ?? [];
+    const next: RoutineExercise = {
+      ...base,
+      restSeconds: we.restSeconds,
+      sets: !done
+        ? planned
+        : we.sets.flatMap((s, j): PlannedSet[] => {
+            if (s.done) return [{ type: s.type, ...pickValues(s) }];
+            // Fila añadida que no se hizo: fuera. Fila de la rutina sin hacer: se queda.
+            return j < planned.length ? [{ ...pickValues(planned[j]), type: s.type }] : [];
+          }),
+    };
+    if (we.notes) next.notes = we.notes;
+    if (we.supersetId !== undefined) next.supersetId = we.supersetId;
+    if (we.progression !== undefined) next.progression = we.progression;
+    exercises.push(next);
+  });
+  return { ...routine, updatedAt: now.toISOString(), exercises: normalizeSupersets(exercises) };
+}
+
+/* ---------- Qué serie toca ---------- */
+
+export interface SetRef {
+  exerciseIndex: number;
+  setIndex: number;
+}
+
+/**
+ * La siguiente serie sin hacer, empezando por el ejercicio `from`. En una superserie se
+ * alternan los ejercicios: toca el que menos series lleva. Al llegar al final se vuelve a lo
+ * que quedó pendiente antes. undefined si está todo hecho.
+ */
+export function nextPending(w: Workout, from = 0): SetRef | undefined {
+  const groups: number[][] = [];
+  w.exercises.forEach((e, i) => {
+    const last = groups[groups.length - 1];
+    if (last && e.supersetId !== undefined && w.exercises[last[0]].supersetId === e.supersetId) last.push(i);
+    else groups.push([i]);
+  });
+  const start = Math.max(0, groups.findIndex((g) => g.includes(from)));
+  for (const group of [...groups.slice(start), ...groups.slice(0, start)]) {
+    const doneOf = (i: number) => w.exercises[i].sets.filter((s) => s.done).length;
+    const open = group.filter((i) => w.exercises[i].sets.some((s) => !s.done));
+    if (open.length === 0) continue;
+    const exerciseIndex = open.reduce((a, b) => (doneOf(b) < doneOf(a) ? b : a));
+    return { exerciseIndex, setIndex: w.exercises[exerciseIndex].sets.findIndex((s) => !s.done) };
+  }
+  return undefined;
+}
+
+/** "Serie 2 de 4", sin contar el calentamiento, o "Calentamiento 1 de 2". */
+export function setPosition(sets: { type: PlannedSet['type'] }[], index: number): string {
+  const warmup = sets[index]?.type === 'warmup';
+  const same = (s: { type: PlannedSet['type'] }) => (s.type === 'warmup') === warmup;
+  const total = sets.filter(same).length;
+  if (warmup && total === 1) return 'Calentamiento';
+  return `${warmup ? 'Calentamiento' : 'Serie'} ${sets.slice(0, index + 1).filter(same).length} de ${total}`;
 }

@@ -190,6 +190,45 @@ export function detectNewRecords(
   return out;
 }
 
+/** El entreno anterior de la misma rutina, para comparar. */
+export function previousOfRoutine(workout: Workout, history: Workout[]): Workout | undefined {
+  if (!workout.routineId) return undefined;
+  return history
+    .filter((w) => w.id !== workout.id && w.status === 'done' && w.routineId === workout.routineId && w.startedAt < workout.startedAt)
+    .reduce<Workout | undefined>((a, b) => (a && a.startedAt >= b.startedAt ? a : b), undefined);
+}
+
+/**
+ * Récord que bate la serie recién hecha, si lo hay. Se compara con el historial y con las
+ * demás series de hoy, para no celebrar dos veces la misma marca. El volumen no cuenta: es
+ * de la sesión entera. Sin historial no hay récord que batir.
+ */
+export function liveRecord(
+  prior: SessionStat[],
+  type: Exercise['type'],
+  todaySets: WorkoutSet[],
+  index: number,
+): Omit<NewRecord, 'exerciseId'> | undefined {
+  const set = todaySets[index];
+  if (!set?.done || set.type === 'warmup' || prior.length === 0) return undefined;
+  const values: Partial<Record<RecordKind, (s: WorkoutSet) => number>> = {
+    weight: (s) => ((s.reps ?? 0) > 0 ? (s.weightKg ?? 0) : 0),
+    e1rm: (s) => epley(s.weightKg, s.reps),
+    reps: (s) => s.reps ?? 0,
+    duration: (s) => s.durationSec ?? 0,
+    distance: (s) => s.distanceM ?? 0,
+  };
+  const others = countedSets(todaySets.filter((_, i) => i !== index));
+  for (const kind of recordKindsFor(type)) {
+    const of = values[kind];
+    if (!of) continue;
+    const before = Math.max(0, ...prior.map(RECORD_VALUE[kind]));
+    const value = of(set);
+    if (before > 0 && value > Math.max(before, ...others.map(of)) + 1e-9) return { kind, value, previous: before };
+  }
+  return undefined;
+}
+
 /** Lunes a las 00:00 (hora local) de la semana de la fecha dada. */
 export function weekStart(d: Date): Date {
   const out = new Date(d.getFullYear(), d.getMonth(), d.getDate());
@@ -268,6 +307,30 @@ export function muscleSets(
       if (!muscle) continue;
       const n = countedSets(e.sets).length;
       if (n > 0) out.set(muscle, (out.get(muscle) ?? 0) + n);
+    }
+  }
+  return out;
+}
+
+/** Días de calendario desde que se trabajó cada músculo (0: hoy), hasta `maxDays`. */
+export function daysSinceMuscle(
+  workouts: Workout[],
+  exercises: Map<string, Exercise>,
+  now = new Date(),
+  maxDays = 14,
+): Map<string, number> {
+  const out = new Map<string, number>();
+  const midnight = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const today = midnight(now);
+  for (const w of workouts) {
+    if (w.status !== 'done') continue;
+    // Se redondea porque un cambio de hora hace días de 23 o 25 horas.
+    const days = Math.round((today - midnight(new Date(w.startedAt))) / 86_400_000);
+    if (days < 0 || days > maxDays) continue;
+    for (const e of w.exercises) {
+      const muscle = exercises.get(e.exerciseId)?.muscle;
+      if (!muscle || countedSets(e.sets).length === 0) continue;
+      out.set(muscle, Math.min(days, out.get(muscle) ?? Infinity));
     }
   }
   return out;

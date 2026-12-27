@@ -64,7 +64,7 @@ describe('lastPerformance', () => {
 });
 
 describe('buildWorkoutFromRoutine', () => {
-  const history = [past('p', '2026-11-08T10:00:00Z', [done(40, 10), done(70, 8, 8.5)])];
+  const history = [past('p', '2026-11-08T10:00:00Z', [{ ...done(40, 10), type: 'warmup' }, done(70, 8, 8.5)])];
   const w = buildWorkoutFromRoutine(routine, history, new Date('2026-11-15T10:00:00Z'));
 
   it('copia la estructura de la rutina', () => {
@@ -142,7 +142,6 @@ describe('finishWorkout', () => {
 
 describe('suggestRoutine', () => {
   const r = (id: string): Routine => ({ id, name: id, order: 0, updatedAt: '', exercises: [] });
-  const now = new Date('2026-11-27T12:00:00Z');
   it('sugiere la que lleva más tiempo sin hacerse entre las recientes', () => {
     const history = [
       past('a', '2026-11-25T10:00:00Z', [done(1, 1)], 'tiron'),
@@ -150,11 +149,11 @@ describe('suggestRoutine', () => {
       past('c', '2026-11-17T10:00:00Z', [done(1, 1)], 'empuje'),
       past('d', '2026-09-01T10:00:00Z', [done(1, 1)], 'abandonada'),
     ];
-    const s = suggestRoutine([r('tiron'), r('pierna'), r('empuje'), r('abandonada'), r('nunca')], history, now);
+    const s = suggestRoutine([r('tiron'), r('pierna'), r('empuje'), r('abandonada'), r('nunca')], history);
     expect(s?.id).toBe('empuje');
   });
   it('no sugiere nada sin historial suficiente', () => {
-    expect(suggestRoutine([r('a'), r('b')], [], now)).toBeUndefined();
+    expect(suggestRoutine([r('a'), r('b')], [])).toBeUndefined();
   });
 });
 
