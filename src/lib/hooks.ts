@@ -2,6 +2,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useMemo, useState } from 'react';
 import { db } from '../db/db';
 import type { Activity, Exercise, Sport, Workout } from '../db/schema';
+import { dayKey } from '../domain/stats';
 
 /** Fuerza un render cada `ms` milisegundos y devuelve la hora actual. */
 export function useNow(ms: number, enabled = true): number {
@@ -20,6 +21,24 @@ export function useNow(ms: number, enabled = true): number {
   return now;
 }
 
+/**
+ * El día de hoy ("2026-12-27"). Cambia solo a medianoche o al volver a la app otro día: en
+ * el iPhone puede llevar días abierta en segundo plano.
+ */
+export function useToday(): string {
+  const [day, setDay] = useState(() => dayKey(new Date()));
+  useEffect(() => {
+    const check = () => setDay(dayKey(new Date()));
+    const id = window.setInterval(check, 60_000);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, []);
+  return day;
+}
+
 export interface Settings {
   keepAwake: boolean;
   sound: boolean;
@@ -29,6 +48,10 @@ export interface Settings {
   /** Calculadora de discos: peso de la barra y discos disponibles. */
   plateBar: number;
   plates: number[];
+  /** Pantalla de entreno: ejercicio a ejercicio o lista completa. */
+  workoutView: 'guided' | 'list';
+  /** Rutina de cada día de la semana, de lunes a domingo. Se lee con normalizePlan. */
+  weekPlan?: (string | null)[];
   /** Peso corporal objetivo, en kg. */
   goalWeight?: number;
   /** Objetivo de kilómetros semanales por deporte. */
@@ -43,6 +66,7 @@ export const DEFAULT_SETTINGS: Settings = {
   autoProgression: true,
   plateBar: 20,
   plates: [25, 20, 15, 10, 5, 2.5, 1.25],
+  workoutView: 'guided',
 };
 
 export function useSettings(): Settings {

@@ -398,3 +398,17 @@ export function weekStreak(workouts: Workout[], now = new Date(), cardio: Cardio
   }
   return streak;
 }
+
+/** Series de trabajo por músculo de una rutina o un entreno, sin mirar si están hechas. */
+export function musclesOf(
+  items: { exerciseId: string; sets: { type: WorkoutSet['type'] }[] }[],
+  exercises: Map<string, Exercise>,
+): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const e of items) {
+    const muscle = exercises.get(e.exerciseId)?.muscle;
+    const n = e.sets.filter((s) => s.type !== 'warmup').length;
+    if (muscle && n > 0) out.set(muscle, (out.get(muscle) ?? 0) + n);
+  }
+  return out;
+}

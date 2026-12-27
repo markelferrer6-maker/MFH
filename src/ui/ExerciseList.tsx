@@ -1,15 +1,17 @@
-import { useMemo, useRef, useState } from 'react';
-import type { Exercise, Workout, WorkoutExercise } from '../db/schema';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { TYPE_FIELDS, type Exercise, type SetField, type Workout, type WorkoutExercise, type WorkoutSet } from '../db/schema';
 import { warmupSets } from '../domain/plates';
 import { exerciseSessions, sessionsWithoutProgress } from '../domain/stats';
-import { buildExercise, lastPerformance, normalizeSupersets, toggleSupersetWithNext } from '../domain/workout';
+import { buildExercise, lastPerformance, normalizeSupersets, toggleSupersetWithNext, type SetRef } from '../domain/workout';
 import { useSettings } from '../lib/hooks';
 import { navigate } from '../lib/router';
 import { actionSheet, confirmDialog, openSheet } from './dialogs';
 import { ExerciseCard, type CardMode, type SupersetInfo } from './ExerciseCard';
 import { ExercisePicker } from './ExercisePicker';
 import { Icon } from './Icon';
+import { SetKeypad } from './SetKeypad';
 import { PlateCalculator } from './Tools';
+import { dismissActionToast, toast } from './toast';
 
 const SS_COLORS = ['var(--ss-1)', 'var(--ss-2)', 'var(--ss-3)', 'var(--ss-4)'];
 
@@ -33,8 +35,9 @@ export function ExerciseList({
   exercises,
   history,
   defaultRest,
-  onChange,
-  onSetDone,
+  current,
+  onChange: apply,
+  onToggle,
 }: {
   items: WorkoutExercise[];
   mode: CardMode;
@@ -42,9 +45,43 @@ export function ExerciseList({
   /** Entrenos terminados: de aquí salen la referencia de "la última vez" y el orden del selector. */
   history: Workout[];
   defaultRest: number;
+  /** Serie que toca ahora (solo en un entreno en curso). */
+  current?: SetRef;
   onChange: (items: WorkoutExercise[]) => void;
-  onSetDone?: (exerciseIndex: number, setIndex: number) => void;
+  /** Marca o desmarca una serie. Devuelve false si le faltan datos: entonces se piden. */
+  onToggle?: (ref: SetRef) => boolean;
 }) {
+  const [editing, setEditing] = useState<(SetRef & { field: SetField }) | null>(null);
+  // Cualquier cambio posterior invalida el «Deshacer» que hubiera a la vista.
+  const onChange = (next: WorkoutExercise[]) => {
+    dismissActionToast();
+    apply(next);
+  };
+  /** Quita algo y deja unos segundos para recuperarlo. */
+  const removeWithUndo = (next: WorkoutExercise[], text: string) => {
+    const before = items;
+    setEditing(null);
+    onChange(next);
+    toast({ text, icon: 'trash', action: { label: 'Deshacer', run: () => apply(before) } });
+  };
+  // Fuera de esta pantalla el «Deshacer» escribiría sobre algo ya cerrado.
+  useEffect(() => dismissActionToast, []);
+  const fieldsOf = (i: number) => TYPE_FIELDS[exercises.get(items[i]?.exerciseId)?.type ?? 'weight_reps'];
+
+  const toggle = (ref: SetRef) => {
+    if (onToggle?.(ref) === false) {
+      const s = items[ref.exerciseIndex].sets[ref.setIndex];
+      const fields = fieldsOf(ref.exerciseIndex);
+      setEditing({ ...ref, field: fields.find((f) => s[f] === undefined && s.hint?.[f] === undefined) ?? fields[0] });
+      return;
+    }
+    setEditing(null);
+  };
+  const editSet = (ref: SetRef, set: WorkoutSet) =>
+    onChange(
+      items.map((x, i) => (i === ref.exerciseIndex ? { ...x, sets: x.sets.map((s, j) => (j === ref.setIndex ? set : s)) } : x)),
+    );
+  const editItem = editing ? items[editing.exerciseIndex] : undefined;
   const [picker, setPicker] = useState<{ replace?: number } | null>(null);
   const supersets = useMemo(() => supersetInfo(items), [items]);
   const usage = useMemo(() => {
@@ -95,6 +132,7 @@ export function ExerciseList({
   };
 
   const pick = (exerciseId: string) => {
+    setEditing(null);
     const withProgression = (item: WorkoutExercise): WorkoutExercise => {
       const { progression: _old, ...rest } = item;
       return progressionOf.current === undefined ? rest : { ...rest, progression: progressionOf.current };
@@ -138,6 +176,7 @@ export function ExerciseList({
   };
 
   const move = (i: number, dir: -1 | 1) => {
+    setEditing(null);
     const out = [...items];
     [out[i], out[i + dir]] = [out[i + dir], out[i]];
     onChange(normalizeSupersets(out));
@@ -175,13 +214,7 @@ export function ExerciseList({
     } else if (choice === 'replace') setPicker({ replace: i });
     else if (choice === 'progress') navigate(`/exercise/${item.exerciseId}`);
     else if (choice === 'remove') {
-      const hasData = item.sets.some((s) => s.done || s.weightKg !== undefined || s.reps !== undefined);
-      if (
-        !hasData ||
-        (await confirmDialog({ title: `¿Quitar ${name}?`, message: 'Se perderán sus series.', confirmLabel: 'Quitar', danger: true }))
-      ) {
-        onChange(normalizeSupersets(items.filter((_, j) => j !== i)));
-      }
+      removeWithUndo(normalizeSupersets(items.filter((_, j) => j !== i)), `${name} quitado`);
     }
   };
 
@@ -196,8 +229,17 @@ export function ExerciseList({
           superset={supersets[i]}
           autoProgression={settings.autoProgression}
           stalled={stalled.get(item.exerciseId)}
+          currentSet={current?.exerciseIndex === i ? current.setIndex : undefined}
+          editing={editing?.exerciseIndex === i ? { set: editing.setIndex, field: editing.field } : undefined}
           onChange={(next) => onChange(items.map((x, j) => (j === i ? next : x)))}
-          onSetDone={onSetDone ? (s) => onSetDone(i, s) : undefined}
+          onEdit={(setIndex, field) => setEditing({ exerciseIndex: i, setIndex, field })}
+          onToggle={onToggle ? (setIndex) => toggle({ exerciseIndex: i, setIndex }) : undefined}
+          onRemoveSet={(setIndex) =>
+            removeWithUndo(
+              items.map((x, j) => (j === i ? { ...x, sets: x.sets.filter((_, k) => k !== setIndex) } : x)),
+              `Serie ${setIndex + 1} eliminada`,
+            )
+          }
           onMenu={() => menu(i)}
           onTitle={() => navigate(`/exercise/${item.exerciseId}`)}
         />
@@ -210,8 +252,28 @@ export function ExerciseList({
           exercises={all}
           usage={usage}
           title={picker.replace !== undefined ? 'Sustituir ejercicio' : 'Añadir ejercicio'}
+          initialMuscle={picker.replace !== undefined ? exercises.get(items[picker.replace]?.exerciseId)?.muscle : undefined}
           onPick={pick}
           onClose={() => setPicker(null)}
+        />
+      )}
+      {editing && editItem?.sets[editing.setIndex] && (
+        <SetKeypad
+          exercise={exercises.get(editItem.exerciseId)}
+          item={editItem}
+          setIndex={editing.setIndex}
+          field={editing.field}
+          active={mode === 'active'}
+          doneLabel={mode === 'active' && !editItem.sets[editing.setIndex].done ? 'Hecha' : 'Listo'}
+          onField={(field) => setEditing({ ...editing, field })}
+          onSet={(set) => editSet(editing, set)}
+          onNextSet={() => {
+            const next = editing.setIndex + 1;
+            if (next < editItem.sets.length) setEditing({ ...editing, setIndex: next, field: fieldsOf(editing.exerciseIndex)[0] });
+            else setEditing(null);
+          }}
+          onDone={() => (mode === 'active' && !editItem.sets[editing.setIndex].done ? toggle(editing) : setEditing(null))}
+          onClose={() => setEditing(null)}
         />
       )}
     </>

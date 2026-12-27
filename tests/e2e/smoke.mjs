@@ -7,7 +7,6 @@
  * Variables opcionales:
  *   MFH_IMPORT=/ruta/a/copia.json   usa una copia real en vez de los datos de ejemplo
  *   MFH_SHOTS=1                     guarda capturas en tests/e2e/shots/
- *   MFH_SCHEME=light                prueba con el tema claro (por defecto, oscuro)
  */
 import { createServer } from 'node:http';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -17,11 +16,11 @@ import { extname, join, normalize } from 'node:path';
 import { chromium, devices } from 'playwright';
 import { sampleGpx } from './sampleGpx.mjs';
 
-const PORT = 4179;
+const PORT = Number(process.env.MFH_PORT ?? 4179);
 // La app debe funcionar en cualquier subcarpeta (el nombre del repositorio puede cambiar).
 const SUBPATH = '/una-carpeta-cualquiera/';
 const APP_URL = `http://localhost:${PORT}${SUBPATH}`;
-const shotsDir = new URL('./shots/', import.meta.url).pathname;
+const shotsDir = process.env.MFH_SHOTS_DIR ?? new URL('./shots/', import.meta.url).pathname;
 const shots = process.env.MFH_SHOTS === '1';
 if (shots) mkdirSync(shotsDir, { recursive: true });
 
@@ -88,6 +87,13 @@ function sampleBackup() {
 }
 
 /* ---------- Utilidades ---------- */
+/** Escribe un número con el teclado de la app. */
+async function type(page, digits) {
+  const pad = page.getByRole('group', { name: 'Teclado de la serie' });
+  for (const d of digits) await pad.getByRole('button', { name: d === ',' ? 'Coma decimal' : d, exact: true }).click();
+}
+const texts = (locator) => locator.allTextContents();
+
 let step = 0;
 const log = (msg) => console.log(`  ✓ ${msg}`);
 function assert(cond, msg) {
@@ -110,7 +116,9 @@ const MIME = {
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.webp': 'image/webp',
+  '.woff2': 'font/woff2',
 };
+let published = false;
 // Servidor estático mínimo que publica dist/ bajo SUBPATH, como hace GitHub Pages.
 const server = createServer(async (req, res) => {
   const { pathname } = new URL(req.url, 'http://localhost');
@@ -120,7 +128,9 @@ const server = createServer(async (req, res) => {
   const file = normalize(join(DIST, rel));
   if (!file.startsWith(DIST)) return res.writeHead(403).end();
   try {
-    const body = await readFile(file);
+    let body = await readFile(file);
+    // Simula que se ha publicado una versión nueva: basta con que cambie un byte del service worker.
+    if (published && rel === 'sw.js') body = Buffer.concat([body, Buffer.from('\n// versión nueva\n')]);
     res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream' }).end(body);
   } catch {
     res.writeHead(404).end();
@@ -141,7 +151,7 @@ const firstExercise = imported.exercises.find((e) => e.id === routine.exercises[
 
 await waitForServer();
 const browser = await chromium.launch();
-const context = await browser.newContext({ ...devices['iPhone 14'], deviceScaleFactor: shots ? 2 : 1, locale: 'es-ES', acceptDownloads: true, colorScheme: process.env.MFH_SCHEME === 'light' ? 'light' : 'dark' });
+const context = await browser.newContext({ ...devices['iPhone 14'], deviceScaleFactor: shots ? 2 : 1, locale: 'es-ES', acceptDownloads: true });
 const page = await context.newPage();
 page.setDefaultTimeout(8000);
 const errors = [];
@@ -170,10 +180,19 @@ try {
   await shot(page, 'inicio');
 
   console.log('Entreno');
-  const card = page.locator('.card', { has: page.getByRole('heading', { name: routine.name, exact: true }) }).last();
-  await card.getByRole('button', { name: 'Empezar' }).click();
+  await page.getByRole('button', { name: `Empezar ${routine.name}`, exact: true }).click();
   await page.getByRole('button', { name: 'Terminar', exact: true }).waitFor();
+  const guided = page.locator('section.guided');
+  await guided.waitFor();
+  {
+    const main = await guided.getByRole('button', { name: 'Serie hecha' }).boundingBox();
+    assert(main.y + main.height <= page.viewportSize().height, 'el botón de marcar se ve sin desplazar la pantalla');
+  }
+  assert((await guided.getByRole('heading').innerText()) === firstExercise.name, 'el entreno se abre en modo guiado, por el primer ejercicio');
+  await shot(page, 'guiado');
+  await page.getByRole('button', { name: 'Ver la lista completa' }).click();
   const exCards = page.locator('section.ex-card');
+  await exCards.first().waitFor();
   assert((await exCards.count()) === routine.exercises.length, `el entreno tiene los ${routine.exercises.length} ejercicios de la rutina`);
   const first = exCards.first();
   const prevText = (await first.locator('.set-prev').allTextContents()).join(' | ');
@@ -182,7 +201,7 @@ try {
 
   // Progresión: con los datos de ejemplo, la última vez fueron 57,5 kg × 8 y × 7 en un rango 8–10.
   if (!process.env.MFH_IMPORT) {
-    const placeholders = await first.locator('.set-input').evaluateAll((els) => els.map((e) => e.placeholder));
+    const placeholders = await texts(first.locator('.set-input'));
     assert(placeholders.join(' ') === '40 10 57,5 9 57,5 8', `sugiere una repetición más que la última vez (${placeholders.join(' ')})`);
     assert(/8–10 reps/.test(await first.locator('.ex-meta').innerText()), 'muestra el rango de la progresión');
     assert(/una repetición más en 2/.test(await first.locator('.ex-goal').innerText()), 'resume el objetivo de hoy');
@@ -204,29 +223,55 @@ try {
     }
   }
 
-  // Marcar la primera serie sin escribir: se rellena con lo sugerido y arranca el descanso.
-  const checks = first.getByRole('button', { name: /Marcar hecha la serie/ });
-  const inputsBefore = await first.locator('.set-input').first().inputValue();
-  assert(inputsBefore === '', 'las series empiezan vacías, con la sugerencia como marcador');
-  await checks.first().click();
-  const filled = await first.locator('.set-input').first().inputValue();
-  assert(filled !== '', `al marcar, la serie toma el valor sugerido (${filled})`);
+  // Modo guiado: marcar con un toque, corregir con el teclado, y avance solo.
+  const doneN = () => page.locator('.workout-progress').getAttribute('aria-label').then((t) => Number(t.split(' ')[0]));
+  assert((await first.locator('.set-input:not(.hinted)').count()) === 0, 'las series empiezan vacías, con la sugerencia en gris');
+  await page.getByRole('button', { name: 'Ver ejercicio a ejercicio' }).click();
+  await guided.getByRole('button', { name: 'Serie hecha' }).click();
+  await page.waitForFunction(() => document.querySelector('.workout-progress')?.getAttribute('aria-label')?.startsWith('1 '));
+  assert(true, 'un toque en «Serie hecha» marca la serie con lo sugerido');
   if (routine.exercises[0].restSeconds > 0) {
-    await page.getByRole('timer').waitFor();
-    assert(true, 'arranca el temporizador de descanso');
+    await page.getByRole('timer', { name: 'Descanso' }).waitFor();
+    assert(true, 'arranca el descanso');
     await page.getByRole('button', { name: 'Añadir 15 segundos' }).click();
+    await shot(page, 'guiado-descanso');
+    await page.getByRole('button', { name: 'Saltar' }).click();
   }
-  await shot(page, 'entreno-descanso');
+  assert((await guided.locator('.set-pill[aria-current]').getAttribute('aria-label')).startsWith('Serie'), 'y avanza a la serie siguiente');
+  if (firstExercise.type === 'weight_reps' && routine.exercises[0].sets.length >= 3) {
+    await guided.getByRole('button', { name: /^kg:/ }).click();
+    await type(page, '62,5');
+    await shot(page, 'teclado');
+    await page.getByRole('button', { name: 'Siguiente', exact: true }).click();
+    await type(page, '6');
+    await page.getByRole('button', { name: 'Hecha', exact: true }).click();
+    await page.waitForFunction(() => document.querySelector('.workout-progress')?.getAttribute('aria-label')?.startsWith('2 '));
+    assert((await page.getByRole('group', { name: 'Teclado de la serie' }).count()) === 0, 'el teclado propio: kg, Siguiente, reps, Hecha');
+    if (!process.env.MFH_IMPORT) {
+      await page.getByText(/¡Récord!/).waitFor();
+      assert(true, 'avisa del récord al momento (62,5 kg)');
+      await shot(page, 'record');
+    }
+  }
+  await page.getByRole('button', { name: 'Ver la lista completa' }).click();
+  await exCards.first().waitFor();
+  if (!process.env.MFH_IMPORT) {
+    const values = await texts(first.locator('.set-input'));
+    assert(values.join(' ') === '40 10 62,5 6 62,5 8', `el peso nuevo pasa a las series que faltan (${values.join(' ')})`);
+    assert((await first.locator('.now').count()) === 1, 'la lista resalta la serie que toca');
+  }
 
-  // Escribir un valor con coma decimal en la segunda serie y marcarla.
-  if (firstExercise.type === 'weight_reps' && (await first.locator('.set-input').count()) >= 4) {
-    const kg = first.locator('.set-input').nth(2);
-    await kg.fill('62,5');
-    await first.locator('.set-input').nth(3).fill('6');
-    await first.getByRole('button', { name: /Marcar hecha la serie 2/ }).click();
-    assert((await kg.inputValue()) === '62,5', 'acepta decimales con coma');
-  }
+  // Una serie vacía no se marca: pide los datos.
+  const emptyBefore = await doneN();
   await first.getByRole('button', { name: 'Añadir serie' }).click();
+  // Deshacer: se borra una serie sin querer y se recupera.
+  const rows = await first.locator('.set-row').count();
+  await first.locator('.set-label').last().click();
+  await page.getByRole('button', { name: 'Eliminar serie' }).click();
+  await page.getByText(`Serie ${rows} eliminada`).waitFor();
+  assert((await first.locator('.set-row').count()) === rows - 1, 'borra una serie');
+  await page.getByRole('button', { name: 'Deshacer' }).click();
+  assert((await first.locator('.set-row').count()) === rows, 'y «Deshacer» la recupera');
   await shot(page, 'entreno-series');
 
   // Herramientas del ejercicio: calculadora de discos y calentamiento generado.
@@ -246,6 +291,10 @@ try {
   await page.getByRole('dialog').getByRole('button', { name: /Sentadilla Hack/ }).click();
   await page.locator('section.ex-card', { hasText: 'Sentadilla Hack (Máquina)' }).waitFor();
   assert((await exCards.count()) === routine.exercises.length + 1, 'se puede añadir una máquina del catálogo al entreno');
+  await exCards.last().getByRole('button', { name: /^Marcar hecha/ }).first().click();
+  await page.getByRole('group', { name: 'Teclado de la serie' }).waitFor();
+  assert((await doneN()) === emptyBefore, 'una serie vacía no se marca: se abre el teclado');
+  await page.getByRole('button', { name: 'Cerrar teclado' }).click();
   await shot(page, 'catalogo');
 
   // Recargar a mitad del entreno: no se pierde nada.
@@ -258,17 +307,31 @@ try {
   await page.getByRole('button', { name: 'Terminar', exact: true }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Terminar', exact: true }).click();
   const updateRoutine = page.getByRole('button', { name: 'Dejarla como estaba' });
-  await Promise.race([updateRoutine.waitFor(), page.getByText('Duración').waitFor()]);
-  if (await updateRoutine.count()) {
-    assert(true, 'pregunta si actualizar la rutina al haber cambiado su estructura');
-    await updateRoutine.click();
-  }
+  await Promise.race([updateRoutine.waitFor(), page.getByText('kg movidos').waitFor()]);
+  if (await updateRoutine.count()) await updateRoutine.click();
+  await page.getByText('kg movidos').waitFor();
+  assert(page.url().includes('#/summary/'), 'al terminar se ve el resumen');
+  await page.waitForTimeout(1000);
+  await shot(page, 'resumen-entreno');
+  await page.getByRole('button', { name: 'Ver el entreno completo' }).click();
   await page.getByText('Duración').waitFor();
   assert((await page.locator('.set-line').count()) === doneAfterReload, 'el entreno guardado solo contiene las series hechas');
   await shot(page, 'resumen');
 
   console.log('Historial y progreso');
+  await page.locator('.set-line').first().waitFor();
+  // Editar un entreno, salir sin guardar por un ejercicio y volver: no se pierde.
+  await page.getByRole('button', { name: /^Opciones/ }).first().click();
+  await page.getByRole('button', { name: 'Editar', exact: true }).click();
+  const setsBefore = await page.locator('.set-row').count();
+  await page.getByRole('button', { name: 'Añadir serie' }).first().click();
+  await page.reload();
+  await page.locator('.set-row').first().waitFor();
+  assert((await page.locator('.set-row').count()) === setsBefore + 1, 'la edición sin guardar sobrevive a cerrar la app');
   await page.getByRole('button', { name: 'Volver' }).click();
+  await page.getByRole('button', { name: 'Descartar cambios' }).click();
+  await page.locator('.set-line').first().waitFor();
+  await page.goto(`${APP_URL}#/history`);
   await page.getByRole('button', { name: 'Historial', exact: true }).click();
   await page.locator('.list-item').first().waitFor();
   assert((await page.locator('.list-item').count()) === imported.workouts.length + 1, 'el historial tiene un entreno más que la copia');
@@ -302,6 +365,63 @@ try {
   await page.getByRole('heading', { name: 'Registros' }).waitFor();
   await shot(page, 'medidas');
 
+  await page.getByRole('button', { name: 'Volver' }).click();
+  await page.getByRole('button', { name: 'Recuperación' }).click();
+  await page.getByText('Solo mira los días pasados').waitFor();
+  await page.getByRole('heading', { name: 'Recuperación' }).scrollIntoViewIfNeeded();
+  await shot(page, 'recuperacion');
+  await page.getByRole('heading', { name: 'Logros' }).scrollIntoViewIfNeeded();
+  assert((await page.locator('.badge').count()) === 6, 'muestra los logros');
+  await shot(page, 'logros');
+
+  console.log('Plan semanal');
+  await page.getByRole('button', { name: 'Inicio', exact: true }).click();
+  await page.getByRole('button', { name: 'Planificar' }).click();
+  const monday = (new Date().getDay() + 6) % 7;
+  const other = [...imported.routines].sort((a, b) => a.order - b.order)[1] ?? routine;
+  await page.locator('.plan-day').nth((monday + 1) % 7).click();
+  await page.getByRole('dialog').getByRole('button', { name: other.name, exact: true }).click();
+  await page.locator('.plan-day', { hasText: other.name }).waitFor();
+  await shot(page, 'plan');
+  await page.getByRole('button', { name: 'Volver' }).click();
+  await page.getByText(/Hecho por hoy|Día de descanso|Hoy toca/).first().waitFor();
+  assert(true, `Inicio sigue el plan: ${(await page.locator('.today-card').innerText()).replace(/\s+/g, ' ')}`);
+  await shot(page, 'inicio-plan');
+
+  if (!process.env.MFH_IMPORT) {
+    console.log('Superserie');
+    await page.getByRole('button', { name: 'Empezar TIRÓN', exact: true }).click();
+    await page.getByRole('button', { name: 'Ver ejercicio a ejercicio' }).click();
+    await page.locator('section.guided').waitFor();
+    const seen = [];
+    for (let i = 0; i < 5; i++) {
+      seen.push((await page.locator('section.guided h2').innerText()).split(' ')[0]);
+      if (i === 1) await shot(page, 'superserie');
+      await page.getByRole('button', { name: 'Serie hecha' }).click();
+      await page.waitForFunction((n) => document.querySelector('.workout-progress')?.getAttribute('aria-label')?.startsWith(`${n} `), i + 1);
+    }
+    assert(seen.join(' ') === 'Jalón Curl Jalón Curl Plancha', `el modo guiado alterna la superserie: ${seen.join(' → ')}`);
+    await page.getByText('Todo hecho').waitFor();
+    await shot(page, 'todo-hecho');
+    await page.getByRole('button', { name: 'Ver la lista completa' }).click();
+    await page.getByRole('button', { name: 'Opciones del entreno' }).click();
+    await page.getByRole('button', { name: 'Descartar entreno' }).click();
+    await page.getByRole('button', { name: 'Descartar', exact: true }).click();
+    await page.getByRole('heading', { name: 'Rutinas' }).waitFor();
+  }
+
+  console.log('Borrador de rutina');
+  await page.locator('.routine-open').first().click();
+  await page.locator('.title-input').fill('Nombre a medias');
+  await page.goto(`${APP_URL}#/`);
+  await page.locator('.routine-open').first().click();
+  await page.getByText('Cambios sin guardar recuperados').waitFor();
+  assert((await page.locator('.title-input').inputValue()) === 'Nombre a medias', 'salir de una rutina sin guardar no pierde los cambios');
+  await page.getByRole('button', { name: 'Volver' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: /sin guardar|Descartar/i }).click();
+  await page.locator('.routine-open').first().waitFor();
+  assert((await page.locator('.routine-open').first().innerText()).includes(routine.name), 'y descartarlos deja la rutina como estaba');
+
   console.log('Cardio');
   const gpxDir = mkdtempSync(join(tmpdir(), 'mfh-gpx-'));
   const runStart = new Date(Date.now() - 2 * 86_400_000);
@@ -309,7 +429,6 @@ try {
   writeFileSync(join(gpxDir, 'carrera.gpx'), gpx);
   writeFileSync(join(gpxDir, 'carrera-repetida.gpx'), gpx);
   writeFileSync(join(gpxDir, 'no-es-una-actividad.gpx'), 'hola');
-  await page.getByRole('button', { name: 'Volver' }).click();
   await page.getByRole('button', { name: 'Historial', exact: true }).click();
   await page
     .getByLabel('Archivos de actividad (GPX o TCX)')
@@ -346,6 +465,22 @@ try {
   assert(exported.measurements?.length === 1 && exported.measurements[0].value === 78.4, 'la copia incluye las medidas corporales');
   assert(exported.activities?.length === 1 && exported.tracks?.length === 1, 'la copia incluye la actividad de cardio y su recorrido');
   assert(/^fitness-copia-\d{4}-\d{2}-\d{2}\.json$/.test(download.suggestedFilename()), `nombre del archivo: ${download.suggestedFilename()}`);
+
+  const [csv] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Exportar tabla (CSV)' }).click()]);
+  // Las notas pueden llevar saltos de línea entre comillas: solo cuentan los de fuera.
+  const table = readFileSync(await csv.path(), 'utf8').trim().replace(/"[^"]*"/g, '').split(/\r?\n/);
+  const allSets = exported.workouts.reduce((n, w) => n + w.exercises.reduce((m, e) => m + e.sets.length, 0), 0);
+  assert(table.length === allSets + 1, `el CSV tiene una fila por serie (${allSets})`);
+  await page.getByRole('heading', { name: 'Copias automáticas' }).scrollIntoViewIfNeeded();
+  await shot(page, 'copias');
+  await page.getByRole('button', { name: 'Recuperar' }).first().click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Recuperar' }).click();
+  await page.getByText('Datos recuperados.').waitFor();
+  await page.locator('.switch-row', { hasText: 'Antes de recuperar' }).waitFor();
+  assert(true, 'recupera una copia automática y guarda antes lo que había');
+  await page.locator('.switch-row', { hasText: 'Antes de recuperar' }).getByRole('button', { name: 'Recuperar' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Recuperar' }).click();
+  await page.waitForTimeout(600);
 
   console.log('Spotify (con un Spotify simulado)');
   {
@@ -412,12 +547,17 @@ try {
     // La barra de música vive en la pantalla de entreno.
     assert((await page.getByRole('group', { name: 'Música' }).count()) === 0, 'fuera del entreno no hay barra de música');
     await page.getByRole('button', { name: 'Inicio', exact: true }).click();
-    await page.locator('.card', { has: page.getByRole('heading', { name: routine.name, exact: true }) }).last().getByRole('button', { name: 'Empezar' }).click();
+    await page.getByRole('button', { name: `Empezar ${routine.name}`, exact: true }).click();
     const bar = page.getByRole('group', { name: 'Música' });
     await bar.getByText('Canción de prueba').waitFor();
     assert((await bar.innerText()).includes('Grupo Inventado'), 'en el entreno, la barra muestra la canción y el artista');
     assert(await bar.locator('.cover img').evaluate((img) => img.complete && img.naturalWidth > 0), 'y su carátula');
     await shot(page, 'entreno-musica');
+    await page.getByRole('button', { name: 'Ver ejercicio a ejercicio' }).click();
+    const markBox = await page.getByRole('button', { name: 'Serie hecha' }).boundingBox();
+    assert(markBox.y + markBox.height <= (await bar.boundingBox()).y, 'en modo guiado, la música no tapa el botón de marcar');
+    await shot(page, 'guiado-musica');
+    await page.getByRole('button', { name: 'Ver la lista completa' }).click();
 
     await bar.getByRole('button', { name: 'Pausar música' }).click();
     await bar.getByRole('button', { name: 'Reproducir música' }).waitFor();
@@ -448,7 +588,7 @@ try {
     await finishBtn.scrollIntoViewIfNeeded();
     await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
     const btnBox = await finishBtn.boundingBox();
-    const topOfBars = await page.locator('.bottom-inner > *').first().boundingBox();
+    const topOfBars = await page.locator('.bottom-inner > .floatbar').first().boundingBox();
     assert(btnBox.y + btnBox.height <= topOfBars.y, `las barras no tapan «Terminar entreno» (${Math.round(btnBox.y + btnBox.height)} ≤ ${Math.round(topOfBars.y)})`);
     await shot(page, 'entreno-musica-final');
     await page.getByRole('button', { name: 'Saltar' }).click();
@@ -520,12 +660,23 @@ try {
   assert((await page.locator('.list-item').count()) === imported.workouts.length + 2, 'los datos siguen ahí sin red');
   await context.setOffline(false);
 
+  console.log('Versión nueva');
+  await page.getByRole('button', { name: 'Inicio', exact: true }).click();
+  assert((await page.getByText('Hay una versión nueva').count()) === 0, 'sin cambios no avisa');
+  published = true;
+  await page.evaluate(async () => (await navigator.serviceWorker.getRegistration()).update());
+  await page.getByText('Hay una versión nueva').waitFor({ timeout: 20000 });
+  await shot(page, 'version-nueva');
+  await page.getByRole('button', { name: 'Actualizar' }).click();
+  await page.getByRole('heading', { name: 'Rutinas' }).waitFor();
+  assert((await page.getByText('Hay una versión nueva').count()) === 0, 'avisa de la versión nueva y la aplica con un toque');
+
   const real = errors.filter((e) => !/Failed to load resource|net::ERR_INTERNET_DISCONNECTED/.test(e));
   assert(real.length === 0, `sin errores en la consola${real.length ? `: ${real.join(' / ')}` : ''}`);
   console.log('\nTodo correcto.');
 } catch (e) {
-  await page.screenshot({ path: join(tmpdir(), 'mfh-e2e-fallo.png') }).catch(() => {});
-  console.error(`\n${e.message}\nCaptura del fallo: ${join(tmpdir(), 'mfh-e2e-fallo.png')}`);
+  await page.screenshot({ path: join(tmpdir(), `mfh-e2e-fallo-${PORT}.png`) }).catch(() => {});
+  console.error(`\n${e.message}\nCaptura del fallo: ${join(tmpdir(), `mfh-e2e-fallo-${PORT}.png`)}`);
   if (errors.length) console.error(`Errores de consola:\n${errors.join('\n')}`);
   process.exitCode = 1;
 } finally {

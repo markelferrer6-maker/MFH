@@ -6,10 +6,21 @@
 let ctx: AudioContext | undefined;
 let scheduled: OscillatorNode[] = [];
 
+/**
+ * Donde exista la Audio Session API (Safari), pide que el pitido se mezcle con la música en
+ * vez de cortarla. En los demás navegadores no hace nada.
+ */
+function mixWithMusic(): void {
+  const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
+  if (session) session.type = 'ambient';
+}
+
 export function primeAudio(): void {
   try {
+    mixWithMusic();
     ctx ??= new AudioContext();
-    if (ctx.state === 'suspended') void ctx.resume();
+    // Además de 'suspended', iOS usa 'interrupted' tras una llamada o al volver de otra app.
+    if (ctx.state !== 'running') void ctx.resume().catch(() => {});
   } catch {
     ctx = undefined;
   }

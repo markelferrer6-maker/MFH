@@ -1,6 +1,8 @@
 import { exportBackup } from '../db/backup';
 import { db, getSetting, setSetting } from '../db/db';
 import type { Routine } from '../db/schema';
+import { workoutsToCsv } from '../domain/csv';
+import { dayKey } from '../domain/stats';
 import { buildEmptyWorkout, buildWorkoutFromRoutine, rememberProgression } from '../domain/workout';
 import { restTimer } from '../lib/restTimer';
 import { navigate } from '../lib/router';
@@ -38,35 +40,44 @@ export async function startWorkout(routine?: Routine): Promise<void> {
 }
 
 /**
- * Exporta todos los datos a un archivo JSON.
- * En el móvil abre la hoja de compartir (para "Guardar en Archivos"); si no se puede, lo descarga.
+ * En el móvil abre la hoja de compartir (para "Guardar en Archivos"); si no se puede, descarga.
  * Devuelve false si el usuario cancela.
  */
-export async function exportToFile(): Promise<boolean> {
-  const now = new Date();
-  const backup = await exportBackup(db, now);
-  const p = (n: number) => String(n).padStart(2, '0');
-  const name = `fitness-copia-${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}.json`;
-  const file = new File([JSON.stringify(backup)], name, { type: 'application/json' });
-
+async function shareFile(file: File, title: string): Promise<boolean> {
   const touch = window.matchMedia('(pointer: coarse)').matches;
   if (touch && navigator.canShare?.({ files: [file] })) {
     try {
-      await navigator.share({ files: [file], title: 'Copia de Fitness' });
+      await navigator.share({ files: [file], title });
     } catch (e) {
       if (e instanceof DOMException && e.name === 'AbortError') return false;
       throw e;
     }
-  } else {
-    const url = URL.createObjectURL(file);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = name;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    return true;
   }
+  const url = URL.createObjectURL(file);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = file.name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  return true;
+}
+
+/** Todas las series en una tabla CSV. No sustituye a la copia: no se puede volver a importar. */
+export async function exportCsv(): Promise<boolean> {
+  const [workouts, exercises] = await Promise.all([db.workouts.toArray(), db.exercises.toArray()]);
+  const csv = workoutsToCsv(workouts, new Map(exercises.map((e) => [e.id, e])));
+  return shareFile(new File([csv], `fitness-series-${dayKey(new Date())}.csv`, { type: 'text/csv' }), 'Series de Fitness');
+}
+
+/** Exporta todos los datos a un archivo JSON. Devuelve false si el usuario cancela. */
+export async function exportToFile(): Promise<boolean> {
+  const now = new Date();
+  const backup = await exportBackup(db, now);
+  const name = `fitness-copia-${dayKey(now)}.json`;
+  if (!(await shareFile(new File([JSON.stringify(backup)], name, { type: 'application/json' }), 'Copia de Fitness'))) return false;
   await setSetting('lastBackupAt', now.toISOString());
   return true;
 }

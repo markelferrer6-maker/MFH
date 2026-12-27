@@ -5,7 +5,12 @@ App de entrenamiento personal: rutinas, registro de series y progreso. Es una we
 ## Qué hace
 
 - **Rutinas** con series planificadas, descansos por ejercicio, notas y superseries.
-- **Entreno en curso**: cada serie muestra lo que hiciste la última vez y viene sugerida con esos valores; un toque la marca como hecha y arranca el descanso.
+- **Plan semanal**: qué rutina toca cada día. Inicio lo dice al abrir, y recuerda la que se quedó pendiente.
+- **Entreno guiado**: un ejercicio a pantalla completa, con el peso y las repeticiones sugeridas, un botón para marcar la serie y el descanso. Alterna solo las superseries. También hay vista de lista.
+- **Teclado propio** para peso y repeticiones: −/+ al paso del ejercicio, discos por lado, "Siguiente" y "Hecha".
+- **Récords al momento** y **resumen al terminar**, comparado con la última vez.
+- **Recuperación** (días desde que trabajaste cada músculo) y **logros** calculados de tu historial.
+- **Deshacer** al borrar series o ejercicios, y **borradores**: salir de una edición sin guardar no pierde los cambios.
 - **Catálogo de máquinas** de gimnasio para añadir ejercicios con un toque.
 - **Fotos de cada ejercicio** (posición inicial y final) al tocar su miniatura.
 - **Progresión automática** (doble progresión por serie): sugiere una repetición más o más peso al llegar al tope del rango, y avisa si llevas tres sesiones sin mejorar.
@@ -15,7 +20,8 @@ App de entrenamiento personal: rutinas, registro de series y progreso. Es una we
 - **Cardio** (carrera, bici, caminata): importación de archivos GPX y TCX de Garmin Connect o Strava, recorrido, ritmo, parciales por kilómetro, desnivel, pulsaciones, marcas personales, kilómetros por semana con objetivo y control del material.
 - **Historial** editable de todos los entrenos.
 - **Progreso** por ejercicio: peso máximo, 1RM estimado (fórmula de Epley), volumen y récords personales.
-- **Copia de seguridad** en un archivo JSON que exportas e importas cuando quieras.
+- **Copia de seguridad** en un archivo JSON que exportas e importas cuando quieras, y **tabla CSV** con todas las series.
+- **Copias automáticas** en el propio móvil (las 7 últimas) para deshacer errores. No protegen si pierdes el móvil o borras la app.
 
 ## Dónde están los datos
 
@@ -31,13 +37,17 @@ Consecuencias que conviene tener claras:
 
 1. Abre la dirección de la app en **Safari**.
 2. Pulsa **Compartir** → **Añadir a pantalla de inicio**.
-3. Abre MFH desde el icono nuevo.
+3. Abre Fitness desde el icono nuevo.
 4. Si tienes un archivo de copia: **Ajustes → Importar copia**.
 
 ## Limitaciones conocidas en iOS
 
 - El aviso sonoro del descanso solo suena con la app abierta y en pantalla. Una web no puede programar una alarma con el móvil bloqueado. Por eso la app mantiene la pantalla encendida durante el entreno (se puede desactivar en Ajustes).
 - El temporizador guarda la hora de fin, así que no se desajusta aunque salgas de la app y vuelvas.
+
+## Versiones nuevas
+
+La app busca versión nueva al volver a ella y, cuando la tiene, muestra "Hay una versión nueva · Actualizar" en las pantallas principales.
 
 ## Desarrollo
 
@@ -102,6 +112,10 @@ Con Spotify conectado en Ajustes, la pantalla de entreno muestra una barra con l
 ### Figura muscular
 
 La figura de "Series por músculo" usa los trazados de [react-native-body-highlighter](https://www.npmjs.com/package/react-native-body-highlighter) (MIT, © 2022 ELABBASSI Hicham; licencia en `src/data/bodyMap.LICENSE`). `scripts/build-body-map.mjs` los extrae del paquete a `src/data/bodyMap.json`; la librería no se instala.
+
+### Tipografía
+
+Títulos y cifras usan [Barlow Condensed](https://www.npmjs.com/package/@fontsource/barlow-condensed) (SIL Open Font License 1.1; licencia en `src/assets/fonts/BarlowCondensed.LICENSE`), incluida en la app.
 
 ### Catálogo de máquinas
 

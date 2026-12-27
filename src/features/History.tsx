@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { db } from '../db/db';
-import type { Activity, Workout } from '../db/schema';
+import { uid, type Activity, type Workout } from '../db/schema';
 import {
   RECORD_LABELS,
   RECORD_UNITS,
@@ -12,13 +12,16 @@ import {
 import { fmt1, fmtDate, fmtDuration, fmtInt, fmtMonth, fmtTime, setSummary, toLocalInput } from '../lib/format';
 import { activitySummary } from '../lib/cardioFormat';
 import { useActivities, useDoneWorkouts, useExerciseMap, useSettings } from '../lib/hooks';
+import { routineFromWorkout } from '../domain/workout';
+import { clearDraft, readDraft, writeDraft } from '../lib/drafts';
 import { goBack, navigate } from '../lib/router';
-import { actionSheet, confirmDialog } from '../ui/dialogs';
+import { actionSheet, confirmDialog, promptDialog } from '../ui/dialogs';
 import { ExerciseThumb } from '../ui/ExerciseHelp';
 import { ExerciseList, supersetInfo } from '../ui/ExerciseList';
 import { Icon } from '../ui/Icon';
 import { NumberInput } from '../ui/inputs';
 import { Page } from '../ui/layout';
+import { toast } from '../ui/toast';
 import { RouteThumb } from '../ui/RouteTrace';
 import { importActivityFiles } from './ImportActivity';
 
@@ -26,7 +29,7 @@ const weekdayFmt = new Intl.DateTimeFormat('es-ES', { weekday: 'short' });
 const weekdayShort = (iso: string): string => weekdayFmt.format(new Date(iso)).replace('.', '');
 
 function summaryLine(w: Workout): string {
-  const parts = [fmtDuration(workoutDurationSec(w)), `${workoutSetCount(w)} series`];
+  const parts = [fmtDuration(workoutDurationSec(w)), `${workoutSetCount(w)} ${workoutSetCount(w) === 1 ? 'serie' : 'series'}`];
   const vol = workoutVolume(w);
   if (vol > 0) parts.push(`${fmtInt(vol)} kg`);
   return parts.join(' · ');
@@ -151,7 +154,16 @@ export function History() {
 
 export function WorkoutDetail({ id }: { id: string }) {
   const [workout, setWorkout] = useState<Workout | null | undefined>(undefined);
-  const [draft, setDraft] = useState<Workout | null>(null);
+  const draftKey = `workout.${id}`;
+  // Lo que se está editando se guarda aparte hasta pulsar Guardar: salir no lo pierde.
+  const [draft, setDraftState] = useState<Workout | null>(() => readDraft<Workout>(draftKey));
+  const setDraft = (next: Workout | null | ((d: Workout) => Workout)) =>
+    setDraftState((d) => {
+      const value = typeof next === 'function' ? (d ? next(d) : d) : next;
+      if (value) writeDraft(draftKey, value);
+      else clearDraft(draftKey);
+      return value;
+    });
   const exercises = useExerciseMap();
   const history = useDoneWorkouts();
   const settings = useSettings();
@@ -204,7 +216,21 @@ export function WorkoutDetail({ id }: { id: string }) {
       <Page
         title="Editar entreno"
         back="/history"
-        onBack={() => setDraft(null)}
+        onBack={async () => {
+          const changed = JSON.stringify(draft) !== JSON.stringify(workout);
+          if (
+            !changed ||
+            (await confirmDialog({
+              title: '¿Descartar los cambios?',
+              message: 'El entreno quedará como estaba.',
+              confirmLabel: 'Descartar cambios',
+              cancelLabel: 'Seguir editando',
+              danger: true,
+            }))
+          ) {
+            setDraft(null);
+          }
+        }}
         right={
           <button className="btn primary sm" onClick={save} disabled={!canSave}>
             Guardar
@@ -246,7 +272,7 @@ export function WorkoutDetail({ id }: { id: string }) {
           exercises={exercises}
           history={history.filter((w) => w.id !== draft.id)}
           defaultRest={settings.defaultRest}
-          onChange={(items) => setDraft({ ...draft, exercises: items })}
+          onChange={(items) => setDraft((d) => ({ ...d, exercises: items }))}
         />
       </Page>
     );
@@ -258,10 +284,18 @@ export function WorkoutDetail({ id }: { id: string }) {
       title: workout.name,
       actions: [
         { id: 'edit', label: 'Editar', icon: 'edit' },
+        { id: 'routine', label: 'Guardar como rutina nueva', icon: 'copy' },
         { id: 'delete', label: 'Eliminar entreno', icon: 'trash', danger: true },
       ],
     });
     if (choice === 'edit') setDraft(workout);
+    else if (choice === 'routine') {
+      const name = await promptDialog({ title: 'Nombre de la rutina', initial: workout.name });
+      if (!name) return;
+      const base = { id: uid(), name, order: await db.routines.count(), exercises: [], updatedAt: '' };
+      await db.routines.add(routineFromWorkout(base, workout));
+      toast({ text: 'Rutina creada', detail: `«${name}» ya está en Inicio.`, icon: 'check' });
+    }
     else if (choice === 'delete') {
       const ok = await confirmDialog({
         title: '¿Eliminar este entreno?',

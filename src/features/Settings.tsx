@@ -2,14 +2,17 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useRef, useState } from 'react';
 import { importBackup, validateBackup } from '../db/backup';
 import { db, setSetting } from '../db/db';
-import { clock, fmtDate, relDay } from '../lib/format';
+import type { Snapshot } from '../db/schema';
+import { listSnapshots, restoreSnapshot, takeSnapshot } from '../db/snapshots';
+import { clearAllDrafts } from '../lib/drafts';
+import { clock, fmtDate, fmtTime, relDay } from '../lib/format';
 import { useSettings } from '../lib/hooks';
 import { restTimer } from '../lib/restTimer';
 import { spotify } from '../lib/spotify';
 import { actionSheet, confirmDialog } from '../ui/dialogs';
 import { Icon } from '../ui/Icon';
 import { Page } from '../ui/layout';
-import { exportToFile } from './actions';
+import { exportCsv, exportToFile } from './actions';
 import { SpotifySettings } from './SpotifySettings';
 
 declare const __BUILD_DATE__: string;
@@ -27,6 +30,7 @@ export function Settings() {
     }),
     [],
   );
+  const snapshots = useLiveQuery(() => listSnapshots(), []);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [persisted, setPersisted] = useState<boolean | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -70,7 +74,7 @@ export function Settings() {
           mode === 'replace' &&
           !(await confirmDialog({
             title: '¿Reemplazar todos los datos?',
-            message: 'Se borrará todo lo que hay ahora en la app. No se puede deshacer.',
+            message: 'Se borrará todo lo que hay ahora en la app. Antes se guarda una copia automática en este móvil.',
             confirmLabel: 'Reemplazar',
             danger: true,
           }))
@@ -78,11 +82,44 @@ export function Settings() {
           return;
         }
       }
+      if (hasData) await takeSnapshot({ id: 'antes-de-importar', overwrite: true });
       await importBackup(db, backup, mode);
-      if (mode === 'replace') restTimer.stop();
+      if (mode === 'replace') {
+        restTimer.stop();
+        clearAllDrafts();
+      }
       // Lo importado ya existe en un archivo: cuenta como copia reciente.
       await setSetting('lastBackupAt', new Date().toISOString());
       setNotice({ ok: true, text: `Importado: ${summary}.` });
+    } catch (e) {
+      setNotice({ ok: false, text: e instanceof Error ? e.message : String(e) });
+    }
+  };
+
+  const doCsv = async () => {
+    try {
+      if (await exportCsv()) setNotice({ ok: true, text: 'Tabla exportada. Se abre con Excel, Numbers o Google Sheets.' });
+    } catch (e) {
+      setNotice({ ok: false, text: `No se pudo exportar: ${e instanceof Error ? e.message : String(e)}` });
+    }
+  };
+
+  const restore = async (s: Snapshot) => {
+    if ((await db.workouts.where('status').equals('active').count()) > 0) {
+      setNotice({ ok: false, text: 'Termina o descarta el entreno en curso antes de recuperar una copia.' });
+      return;
+    }
+    const ok = await confirmDialog({
+      title: `¿Volver a como estaba el ${fmtDate(s.createdAt)} a las ${fmtTime(s.createdAt)}?`,
+      message: `Esa copia tiene ${s.workouts} entrenos y ${s.routines} rutinas. Lo que hay ahora se guarda en otra copia, por si quieres volver.`,
+      confirmLabel: 'Recuperar',
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await restoreSnapshot(s.id);
+      clearAllDrafts();
+      setNotice({ ok: true, text: 'Datos recuperados.' });
     } catch (e) {
       setNotice({ ok: false, text: e instanceof Error ? e.message : String(e) });
     }
@@ -111,7 +148,7 @@ export function Settings() {
     if (!first) return;
     const second = await confirmDialog({ title: 'Última confirmación', message: 'No se puede deshacer.', confirmLabel: 'Sí, borrar todo', danger: true });
     if (!second) return;
-    const tables = [db.exercises, db.routines, db.workouts, db.settings, db.measurements, db.activities, db.tracks, db.gear];
+    const tables = [db.exercises, db.routines, db.workouts, db.settings, db.measurements, db.activities, db.tracks, db.gear, db.snapshots];
     await db.transaction('rw', tables, () =>
       Promise.all([
         db.exercises.clear(),
@@ -122,10 +159,12 @@ export function Settings() {
         db.activities.clear(),
         db.tracks.clear(),
         db.gear.clear(),
+        db.snapshots.clear(),
       ]),
     );
     restTimer.stop();
     spotify.forget();
+    clearAllDrafts();
     setNotice({ ok: true, text: 'Datos borrados.' });
   };
 
@@ -153,6 +192,9 @@ export function Settings() {
         <button className="btn block" onClick={() => fileInput.current?.click()}>
           <Icon name="upload" size={18} /> Importar copia
         </button>
+        <button className="btn block" onClick={doCsv}>
+          <Icon name="list" size={18} /> Exportar tabla (CSV)
+        </button>
         <input
           ref={fileInput}
           type="file"
@@ -166,6 +208,30 @@ export function Settings() {
           }}
         />
       </div>
+
+      {snapshots && snapshots.length > 0 && (
+        <>
+          <h2 className="section-title">Copias automáticas</h2>
+          <div className="card group">
+            <p className="small muted">
+              Una por día con cambios, en este mismo móvil. Sirven para deshacer un error, no si pierdes el móvil.
+            </p>
+            {snapshots.map((s) => (
+              <div className="switch-row" key={s.id}>
+                <span className="grow">
+                  {s.id === 'antes-de-importar' ? 'Antes de importar' : s.id === 'antes-de-restaurar' ? 'Antes de recuperar' : fmtDate(s.createdAt)}
+                  <span className="small muted" style={{ display: 'block' }}>
+                    {relDay(s.createdAt)}, {fmtTime(s.createdAt)} · {s.workouts} entrenos · {s.routines} rutinas
+                  </span>
+                </span>
+                <button className="btn sm" onClick={() => restore(s)}>
+                  Recuperar
+                </button>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
 
       <h2 className="section-title">Entreno</h2>
       <div className="card group">

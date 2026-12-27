@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import body from '../data/bodyMap.json';
-import { fmt1 } from '../lib/format';
 
 /**
  * Figura humana (frente y espalda) con cada grupo muscular coloreado según su valor.
@@ -46,6 +45,36 @@ export const REGION_MUSCLES: Record<string, string[]> = {
 /** Slugs presentes en el dibujo, para comprobar en las pruebas que la tabla es coherente. */
 export const BODY_SLUGS = new Set([...DATA.front, ...DATA.back].map((r) => r.slug));
 
+const fillFor = (slug: string, v: number, max: number): string | undefined => {
+  if (!(slug in REGION_MUSCLES)) return undefined; // cabeza, manos, pies...: color de la silueta
+  if (v <= 0 || max <= 0) return 'var(--map-empty)';
+  const pct = Math.round(30 + 70 * (v / max));
+  return `color-mix(in srgb, var(--accent) ${pct}%, var(--map-empty))`;
+};
+
+/** Figura pequeña, decorativa: de un vistazo, qué músculos trabaja una rutina o un entreno. */
+export function MuscleGlyph({ values, large = false }: { values: Map<string, number>; large?: boolean }) {
+  const regionValue = (slug: string): number => (REGION_MUSCLES[slug] ?? []).reduce((sum, m) => sum + (values.get(m) ?? 0), 0);
+  const max = Math.max(0, ...Object.keys(REGION_MUSCLES).map(regionValue));
+  return (
+    <div className={`glyph${large ? ' large' : ''}`} aria-hidden="true">
+      {(['front', 'back'] as const).map((side) => (
+        <svg key={side} viewBox={DATA.viewBox[side]}>
+          <path className="body-outline" d={DATA.outline[side]} />
+          {DATA[side].map((region) => (
+            <path
+              key={region.slug}
+              className={region.slug in REGION_MUSCLES ? 'muscle' : 'body-part'}
+              style={{ fill: fillFor(region.slug, regionValue(region.slug), max) }}
+              d={region.paths.join(' ')}
+            />
+          ))}
+        </svg>
+      ))}
+    </div>
+  );
+}
+
 function Figure({
   side,
   regionValue,
@@ -61,13 +90,6 @@ function Figure({
   onSelect: (slug: string | null) => void;
   label: string;
 }) {
-  const fill = (slug: string): string | undefined => {
-    if (!(slug in REGION_MUSCLES)) return undefined; // cabeza, manos, pies...: color de la silueta
-    const v = regionValue(slug);
-    if (v <= 0 || max <= 0) return 'var(--map-empty)';
-    const pct = Math.round(30 + 70 * (v / max));
-    return `color-mix(in srgb, var(--accent) ${pct}%, var(--map-empty))`;
-  };
   return (
     <figure className="muscle-fig">
       <svg viewBox={DATA.viewBox[side]} aria-hidden="true">
@@ -78,7 +100,7 @@ function Figure({
             <g
               key={region.slug}
               className={`${muscle ? 'muscle' : 'body-part'}${selected === region.slug ? ' selected' : ''}`}
-              style={{ fill: fill(region.slug) }}
+              style={{ fill: fillFor(region.slug, regionValue(region.slug), max) }}
               onClick={muscle ? () => onSelect(selected === region.slug ? null : region.slug) : undefined}
             >
               {region.paths.map((d, i) => (
@@ -93,7 +115,16 @@ function Figure({
   );
 }
 
-export function MuscleMap({ values, unit }: { values: Map<string, number>; unit: string }) {
+export function MuscleMap({
+  values,
+  describe,
+  hint,
+}: {
+  values: Map<string, number>;
+  /** Texto al tocar una zona, a partir de los músculos que agrupa. */
+  describe: (muscles: string[], value: number) => string;
+  hint: string;
+}) {
   const [selected, setSelected] = useState<string | null>(null);
   const regionValue = (slug: string): number =>
     (REGION_MUSCLES[slug] ?? []).reduce((sum, m) => sum + (values.get(m) ?? 0), 0);
@@ -109,10 +140,10 @@ export function MuscleMap({ values, unit }: { values: Map<string, number>; unit:
       <p className="small muted muscle-hint" role="status">
         {selected && names ? (
           <>
-            <b>{names}</b>: {fmt1(regionValue(selected))} {unit}
+            <b>{names}</b>: {describe(REGION_MUSCLES[selected], regionValue(selected))}
           </>
         ) : (
-          'Toca un músculo para ver sus series.'
+          hint
         )}
       </p>
     </div>

@@ -3,10 +3,12 @@ import { db } from '../db/db';
 import { uid, type Routine, type RoutineExercise, type WorkoutExercise } from '../db/schema';
 import { pickValues } from '../domain/workout';
 import { useDoneWorkouts, useExerciseMap, useSettings } from '../lib/hooks';
+import { clearDraft, readDraft, writeDraft } from '../lib/drafts';
 import { goBack } from '../lib/router';
 import { confirmDialog } from '../ui/dialogs';
 import { ExerciseList } from '../ui/ExerciseList';
 import { Page } from '../ui/layout';
+import { toast } from '../ui/toast';
 import { startWorkout } from './actions';
 
 const toEditable = (e: RoutineExercise): WorkoutExercise => ({ ...e, sets: e.sets.map((s) => ({ ...s, done: false })) });
@@ -23,6 +25,13 @@ const toRoutine = (e: WorkoutExercise): RoutineExercise => {
   return out;
 };
 
+interface RoutineDraft {
+  /** `updatedAt` de la rutina al empezar a editar; vacío si es nueva. */
+  base: string;
+  name: string;
+  items: WorkoutExercise[];
+}
+
 export function RoutineEditor({ id }: { id: string }) {
   const isNew = id === 'new';
   const [original, setOriginal] = useState<Routine | null | undefined>(isNew ? null : undefined);
@@ -33,8 +42,27 @@ export function RoutineEditor({ id }: { id: string }) {
   const history = useDoneWorkouts();
   const settings = useSettings();
 
+  const draftKey = `routine.${id}`;
+  const restoreDraft = (base: string) => {
+    const draft = readDraft<RoutineDraft>(draftKey);
+    if (!draft) return;
+    // Si la rutina ha cambiado desde entonces (por ejemplo, al terminar un entreno), el borrador ya no vale.
+    if (draft.base !== base) return clearDraft(draftKey);
+    setName(draft.name);
+    setItems(draft.items);
+    setDirty(true);
+    toast({ text: 'Cambios sin guardar recuperados', detail: 'Guárdalos o sal sin guardar.', icon: 'edit' });
+  };
+  const edit = (next: { name?: string; items?: WorkoutExercise[] }) => {
+    const value = { name, items, ...next };
+    setName(value.name);
+    setItems(value.items);
+    setDirty(true);
+    writeDraft(draftKey, { base: original?.updatedAt ?? '', ...value } satisfies RoutineDraft);
+  };
+
   useEffect(() => {
-    if (isNew) return;
+    if (isNew) return restoreDraft('');
     let alive = true;
     void db.routines.get(id).then((r) => {
       if (!alive) return;
@@ -42,6 +70,7 @@ export function RoutineEditor({ id }: { id: string }) {
       if (r) {
         setName(r.name);
         setItems(r.exercises.map(toEditable));
+        restoreDraft(r.updatedAt);
       }
     });
     return () => {
@@ -68,6 +97,7 @@ export function RoutineEditor({ id }: { id: string }) {
 
   const save = async () => {
     await db.routines.put(await build());
+    clearDraft(draftKey);
     goBack('/');
   };
 
@@ -82,6 +112,7 @@ export function RoutineEditor({ id }: { id: string }) {
         danger: true,
       }))
     ) {
+      clearDraft(draftKey);
       goBack('/');
     }
   };
@@ -104,10 +135,7 @@ export function RoutineEditor({ id }: { id: string }) {
         value={name}
         placeholder="Nombre de la rutina"
         aria-label="Nombre de la rutina"
-        onChange={(e) => {
-          setName(e.target.value);
-          setDirty(true);
-        }}
+        onChange={(e) => edit({ name: e.target.value })}
       />
       <ExerciseList
         items={items}
@@ -115,10 +143,7 @@ export function RoutineEditor({ id }: { id: string }) {
         exercises={exercises}
         history={history}
         defaultRest={settings.defaultRest}
-        onChange={(next) => {
-          setItems(next);
-          setDirty(true);
-        }}
+        onChange={(next) => edit({ items: next })}
       />
       {!isNew && (
         <button
@@ -127,6 +152,7 @@ export function RoutineEditor({ id }: { id: string }) {
           onClick={async () => {
             const routine = await build();
             await db.routines.put(routine);
+            clearDraft(draftKey);
             await startWorkout(routine);
           }}
         >

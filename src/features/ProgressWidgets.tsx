@@ -2,13 +2,14 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { useMemo, useState } from 'react';
 import { db } from '../db/db';
 import type { Activity, Exercise, Workout } from '../db/schema';
-import { activityByDay, dayKey, muscleSets, weekStart, weekStreak } from '../domain/stats';
+import { achievements, type AchievementId } from '../domain/achievements';
+import { activityByDay, dayKey, daysSinceMuscle, muscleSets, weekStart, weekStreak } from '../domain/stats';
 import { fmtDistance } from '../lib/cardioFormat';
-import { fmt1, fmtDate, fmtDateShort, fmtNum } from '../lib/format';
+import { fmt1, fmtDate, fmtDateShort, fmtInt, fmtNum } from '../lib/format';
 import { useSettings } from '../lib/hooks';
 import { navigate } from '../lib/router';
 import { LineChart } from '../ui/charts';
-import { Icon } from '../ui/Icon';
+import { Icon, type IconName } from '../ui/Icon';
 import { MuscleMap } from '../ui/MuscleMap';
 import { addMeasure, chartPoints, fmtMeasure } from './Body';
 
@@ -73,6 +74,8 @@ export function CalendarCard({ done, activities }: { done: Workout[]; activities
       }
     }
   }
+  // El primer mes puede asomar solo una o dos columnas: su nombre pisaría al siguiente.
+  if (months.length > 1 && months[1].week < 3) months.shift();
   const trained = cells.filter((c) => days.has(c.key)).length;
 
   return (
@@ -133,50 +136,120 @@ export function CalendarCard({ done, activities }: { done: Workout[]; activities
 
 /* ---------- Series por músculo ---------- */
 
+const sinceLabel = (days: number): string => (days === 0 ? 'hoy' : days === 1 ? 'ayer' : `hace ${days} días`);
+/** A partir de estos días se considera descansado: pauta orientativa, no una medida. */
+const RESTED_DAYS = 3;
+
 export function MuscleCard({ done, exercises }: { done: Workout[]; exercises: Map<string, Exercise> }) {
-  const [period, setPeriod] = useState<'7d' | '28d'>('7d');
+  const [view, setView] = useState<'7d' | '28d' | 'rest'>('7d');
   const rows = useMemo(() => {
     const to = new Date(Date.now() + 60_000);
-    const from = new Date(to.getTime() - (period === '7d' ? 7 : 28) * 86_400_000);
+    const from = new Date(to.getTime() - (view === '28d' ? 28 : 7) * 86_400_000);
     const totals = muscleSets(done, exercises, from, to);
-    const divisor = period === '7d' ? 1 : 4;
+    const divisor = view === '28d' ? 4 : 1;
     return [...totals].map(([muscle, n]) => ({ muscle, value: n / divisor })).sort((a, b) => b.value - a.value);
-  }, [done, exercises, period]);
+  }, [done, exercises, view]);
+  const since = useMemo(() => daysSinceMuscle(done, exercises), [done, exercises]);
   const max = Math.max(1, ...rows.map((r) => r.value));
-  const values = new Map(rows.map((r) => [r.muscle, r.value]));
+  const values =
+    view === 'rest'
+      ? new Map([...since].map(([m, d]) => [m, Math.max(0, RESTED_DAYS - d)]))
+      : new Map(rows.map((r) => [r.muscle, r.value]));
+  const describe = (muscles: string[], value: number): string => {
+    if (view !== 'rest') return `${fmt1(value)} ${view === '7d' ? 'series' : 'series por semana'}`;
+    const days = Math.min(...muscles.map((m) => since.get(m) ?? Infinity));
+    return Number.isFinite(days) ? `trabajado ${sinceLabel(days)}` : 'sin trabajar en dos semanas';
+  };
+  const tabs = [
+    ['7d', '7 días'],
+    ['28d', 'Media semanal'],
+    ['rest', 'Recuperación'],
+  ] as const;
 
   return (
     <div className="card stack">
-      <h2>Series por músculo</h2>
-      <div className="chips" role="group" aria-label="Periodo">
-        <button className={`chip${period === '7d' ? ' on' : ''}`} aria-pressed={period === '7d'} onClick={() => setPeriod('7d')}>
-          Últimos 7 días
-        </button>
-        <button className={`chip${period === '28d' ? ' on' : ''}`} aria-pressed={period === '28d'} onClick={() => setPeriod('28d')}>
-          Media semanal (28 días)
-        </button>
+      <h2>{view === 'rest' ? 'Recuperación' : 'Series por músculo'}</h2>
+      <div className="chips" role="group" aria-label="Qué mostrar">
+        {tabs.map(([id, label]) => (
+          <button key={id} className={`chip${view === id ? ' on' : ''}`} aria-pressed={view === id} onClick={() => setView(id)}>
+            {label}
+          </button>
+        ))}
       </div>
-      {rows.length === 0 ? (
+      {(view === 'rest' ? since.size : rows.length) === 0 ? (
         <div className="empty">Sin entrenos en este periodo.</div>
       ) : (
         <div className="muscle-layout">
-          <MuscleMap values={values} unit={period === '7d' ? 'series' : 'series por semana'} />
+          <MuscleMap key={view === 'rest' ? 'rest' : 'sets'} values={values} describe={describe} hint="Toca un músculo para ver el detalle." />
           <div className="muscle-bars">
-            {rows.map((r) => (
-              <div className="muscle-row" key={r.muscle}>
-                <span className="name ellipsis">{r.muscle}</span>
-                <span className="track">
-                  <span className="fill" style={{ width: `${(r.value / max) * 100}%` }} />
-                </span>
-                <span className="num">{fmt1(r.value)}</span>
-              </div>
-            ))}
+            {view === 'rest'
+              ? [...since]
+                  .sort((a, b) => a[1] - b[1])
+                  .map(([muscle, days]) => (
+                    <div className="row small" key={muscle}>
+                      <span className="grow">{muscle}</span>
+                      <span className={days >= RESTED_DAYS ? 'muted' : ''}>{sinceLabel(days)}</span>
+                    </div>
+                  ))
+              : rows.map((r) => (
+                  <div className="muscle-row" key={r.muscle}>
+                    <span className="name ellipsis">{r.muscle}</span>
+                    <span className="track">
+                      <span className="fill" style={{ width: `${(r.value / max) * 100}%` }} />
+                    </span>
+                    <span className="num">{fmt1(r.value)}</span>
+                  </div>
+                ))}
           </div>
         </div>
       )}
       <p className="small muted">
-        Series de trabajo (sin calentamiento). Cada ejercicio cuenta solo para su músculo principal.
+        {view === 'rest'
+          ? 'Cuanto más intenso, más reciente. Solo mira los días pasados, no lo cansado que estés de verdad.'
+          : view === '28d'
+            ? 'Media de las últimas 4 semanas, sin calentamiento. Cada ejercicio cuenta solo para su músculo principal.'
+            : 'Series de trabajo (sin calentamiento). Cada ejercicio cuenta solo para su músculo principal.'}
       </p>
+    </div>
+  );
+}
+
+/* ---------- Logros ---------- */
+
+export const ACHIEVEMENTS: Record<AchievementId, { title: string; icon: IconName; format: (n: number) => string; goal: (n: number) => string }> = {
+  workouts: { title: 'Entrenos', icon: 'dumbbell', format: fmtInt, goal: (n) => (n === 1 ? 'Primer entreno' : `${fmtInt(n)} entrenos`) },
+  streak: { title: 'Mejor racha', icon: 'flame', format: (n) => `${fmtInt(n)} sem.`, goal: (n) => `${fmtInt(n)} semanas seguidas` },
+  volume: { title: 'Levantado', icon: 'scale', format: (n) => `${fmtInt(n)} t`, goal: (n) => `${fmtInt(n)} toneladas` },
+  sets: { title: 'Series', icon: 'check', format: fmtInt, goal: (n) => `${fmtInt(n)} series` },
+  records: { title: 'Récords', icon: 'trophy', format: fmtInt, goal: (n) => `${fmtInt(n)} récords` },
+  distance: { title: 'Cardio', icon: 'trend', format: (n) => `${fmtInt(n)} km`, goal: (n) => `${fmtInt(n)} km` },
+};
+
+export function AchievementsCard({ done, activities, exercises }: { done: Workout[]; activities: Activity[]; exercises: Map<string, Exercise> }) {
+  const list = useMemo(() => achievements(done, exercises, activities), [done, exercises, activities]);
+  return (
+    <div className="card stack">
+      <h2>Logros</h2>
+      <div className="badges">
+        {list.map((a) => {
+          const info = ACHIEVEMENTS[a.id];
+          const from = a.level > 0 ? a.levels[a.level - 1] : 0;
+          const pct = a.next === undefined ? 100 : Math.min(100, Math.max(0, ((a.value - from) / (a.next - from)) * 100));
+          return (
+            <div className={`badge${a.level > 0 ? ' won' : ''}`} key={a.id}>
+              <span className="badge-icon">
+                <Icon name={info.icon} size={22} />
+              </span>
+              <b>{info.format(a.value)}</b>
+              <span className="small muted">{info.title}</span>
+              <span className="goal-bar" aria-hidden="true">
+                <span style={{ width: `${pct}%` }} />
+              </span>
+              <span className="badge-next">{a.next === undefined ? 'Máximo alcanzado' : `Siguiente: ${info.goal(a.next)}`}</span>
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }

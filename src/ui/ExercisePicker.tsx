@@ -67,6 +67,7 @@ export function ExercisePicker({
   exercises,
   usage,
   title,
+  initialMuscle,
   onPick,
   onClose,
 }: {
@@ -74,11 +75,13 @@ export function ExercisePicker({
   /** Veces que se ha usado cada ejercicio; los más usados salen primero. */
   usage: Map<string, number>;
   title: string;
+  /** Al sustituir un ejercicio se empieza por los del mismo músculo. */
+  initialMuscle?: string;
   onPick: (exerciseId: string) => void;
   onClose: () => void;
 }) {
   const [query, setQuery] = useState('');
-  const [muscle, setMuscle] = useState<string | null>(null);
+  const [muscle, setMuscle] = useState<string | null>(initialMuscle ?? null);
   const [creating, setCreating] = useState(false);
 
   const catalog = useMemo(() => catalogNotInLibrary(exercises), [exercises]);

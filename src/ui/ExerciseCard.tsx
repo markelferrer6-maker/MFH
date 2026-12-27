@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react';
+import { useEffect, useRef, type CSSProperties } from 'react';
 import {
   FIELD_LABELS,
   SET_TYPE_LABELS,
@@ -17,12 +17,12 @@ import {
   supportsProgression,
 } from '../domain/progression';
 import { STALL_SESSIONS } from '../domain/stats';
-import { nextSet, pickValues, toggleSet } from '../domain/workout';
+import { nextSet, pickValues } from '../domain/workout';
 import { clock, setSummary } from '../lib/format';
 import { actionSheet, openSheet } from './dialogs';
 import { ExerciseThumb } from './ExerciseHelp';
 import { Icon } from './Icon';
-import { AutoTextarea, NumberInput } from './inputs';
+import { AutoTextarea } from './inputs';
 import { ProgressionForm, StallInfo } from './Tools';
 
 /**
@@ -41,6 +41,37 @@ const REST_PRESETS = [0, 15, 30, 45, 60, 75, 90, 105, 120, 150, 180, 210, 240, 3
 const RPE_VALUES = [6, 6.5, 7, 7.5, 8, 8.5, 9, 9.5, 10];
 const TYPE_SHORT: Record<SetType, string> = { normal: '', warmup: 'C', dropset: 'D', failure: 'F' };
 
+const comma = (n: number): string => String(n).replace('.', ',');
+
+/** Elige el RPE de una serie. undefined: se ha cerrado sin elegir; null: quitarlo. */
+export async function pickRpe(current: number | undefined): Promise<number | null | undefined> {
+  const choice = await actionSheet({
+    title: 'RPE (esfuerzo percibido, 6-10)',
+    grid: true,
+    actions: [
+      ...RPE_VALUES.map((v) => ({ id: String(v), label: comma(v), selected: current === v })),
+      { id: 'none', label: 'Quitar' },
+    ],
+  });
+  if (choice === undefined) return undefined;
+  return choice === 'none' ? null : Number(choice);
+}
+
+/** La serie con ese RPE, o sin él. */
+export function withRpe(s: WorkoutSet, rpe: number | null): WorkoutSet {
+  const { rpe: _old, ...rest } = s;
+  return rpe === null ? rest : { ...rest, rpe };
+}
+
+export async function pickRest(current: number): Promise<number | undefined> {
+  const choice = await actionSheet({
+    title: 'Descanso tras cada serie',
+    grid: true,
+    actions: REST_PRESETS.map((sec) => ({ id: String(sec), label: sec === 0 ? 'No' : clock(sec), selected: current === sec })),
+  });
+  return choice === undefined ? undefined : Number(choice);
+}
+
 export const restLabel = (sec: number): string => (sec > 0 ? clock(sec) : 'Sin descanso');
 
 export function ExerciseCard({
@@ -50,8 +81,12 @@ export function ExerciseCard({
   superset,
   autoProgression = false,
   stalled = 0,
+  currentSet,
+  editing,
   onChange,
-  onSetDone,
+  onEdit,
+  onToggle,
+  onRemoveSet,
   onMenu,
   onTitle,
 }: {
@@ -63,8 +98,14 @@ export function ExerciseCard({
   autoProgression?: boolean;
   /** Sesiones seguidas sin superar la mejor marca. */
   stalled?: number;
+  /** Serie que toca ahora, si está en este ejercicio. */
+  currentSet?: number;
+  /** Casilla abierta en el teclado. */
+  editing?: { set: number; field: SetField };
   onChange: (item: WorkoutExercise) => void;
-  onSetDone?: (setIndex: number) => void;
+  onEdit: (setIndex: number, field: SetField) => void;
+  onToggle?: (setIndex: number) => void;
+  onRemoveSet: (setIndex: number) => void;
   onMenu: () => void;
   onTitle?: () => void;
 }) {
@@ -108,13 +149,6 @@ export function ExerciseCard({
 
   const setAt = (i: number, s: WorkoutSet) => onChange({ ...item, sets: item.sets.map((x, j) => (j === i ? s : x)) });
 
-  const setValue = (i: number, field: SetField, v: number | undefined) => {
-    const next = { ...item.sets[i] };
-    if (v === undefined) delete next[field];
-    else next[field] = v;
-    setAt(i, next);
-  };
-
   const setMenu = async (i: number) => {
     const s = item.sets[i];
     const choice = await actionSheet<SetType | 'delete'>({
@@ -129,44 +163,18 @@ export function ExerciseCard({
       ],
     });
     if (choice === undefined) return;
-    if (choice === 'delete') onChange({ ...item, sets: item.sets.filter((_, j) => j !== i) });
+    if (choice === 'delete') onRemoveSet(i);
     else setAt(i, { ...s, type: choice });
   };
 
   const rpeMenu = async (i: number) => {
-    const s = item.sets[i];
-    const choice = await actionSheet({
-      title: 'RPE (esfuerzo percibido, 6-10)',
-      grid: true,
-      actions: [
-        ...RPE_VALUES.map((v) => ({ id: String(v), label: String(v).replace('.', ','), selected: s.rpe === v })),
-        { id: 'none', label: 'Quitar' },
-      ],
-    });
-    if (choice === undefined) return;
-    const next = { ...s };
-    if (choice === 'none') delete next.rpe;
-    else next.rpe = Number(choice);
-    setAt(i, next);
+    const rpe = await pickRpe(item.sets[i].rpe);
+    if (rpe !== undefined) setAt(i, withRpe(item.sets[i], rpe));
   };
 
   const restMenu = async () => {
-    const choice = await actionSheet({
-      title: 'Descanso tras cada serie',
-      grid: true,
-      actions: REST_PRESETS.map((sec) => ({
-        id: String(sec),
-        label: sec === 0 ? 'No' : clock(sec),
-        selected: item.restSeconds === sec,
-      })),
-    });
-    if (choice !== undefined) onChange({ ...item, restSeconds: Number(choice) });
-  };
-
-  const toggle = (i: number) => {
-    const next = toggleSet(item.sets[i], fields);
-    setAt(i, next);
-    if (next.done) onSetDone?.(i);
+    const sec = await pickRest(item.restSeconds);
+    if (sec !== undefined) onChange({ ...item, restSeconds: sec });
   };
 
   const addSet = () => {
@@ -186,7 +194,7 @@ export function ExerciseCard({
   let number = 0;
   return (
     <section
-      className={`card ex-card${superset ? ' in-superset' : ''}`}
+      className={`card ex-card${superset ? ' in-superset' : ''}${currentSet !== undefined ? ' current' : ''}`}
       style={superset ? ({ '--ss': superset.color } as CSSProperties) : undefined}
       aria-label={name}
     >
@@ -264,7 +272,7 @@ export function ExerciseCard({
           const label = s.type === 'normal' ? String(++number) : TYPE_SHORT[s.type];
           const isDone = mode === 'active' && s.done;
           return (
-            <div className={`set-row${isDone ? ' done' : ''}`} key={i}>
+            <div className={`set-row${isDone ? ' done' : ''}${currentSet === i ? ' now' : ''}`} key={i}>
               <button
                 className={`set-label ${s.type}`}
                 onClick={() => setMenu(i)}
@@ -274,13 +282,13 @@ export function ExerciseCard({
               </button>
               {showPrev && <div className="set-prev">{s.prev ? setSummary(s.prev, type, true) : '—'}</div>}
               {fields.map((f) => (
-                <NumberInput
+                <SetCell
                   key={f}
                   label={`${FIELD_LABELS[f]}, serie ${i + 1} de ${name}`}
-                  decimal={f === 'weightKg'}
                   value={s[f]}
-                  placeholder={mode === 'active' ? s.hint?.[f] : undefined}
-                  onChange={(v) => setValue(i, f, v)}
+                  hint={mode === 'active' ? s.hint?.[f] : undefined}
+                  on={editing?.set === i && editing.field === f}
+                  onClick={() => onEdit(i, f)}
                 />
               ))}
               {showRpe && (
@@ -289,13 +297,13 @@ export function ExerciseCard({
                   onClick={() => rpeMenu(i)}
                   aria-label={`RPE de la serie ${i + 1}: ${s.rpe ?? 'sin indicar'}`}
                 >
-                  {s.rpe !== undefined ? String(s.rpe).replace('.', ',') : '–'}
+                  {s.rpe !== undefined ? comma(s.rpe) : '–'}
                 </button>
               )}
               {showCheck && (
                 <button
                   className="set-check"
-                  onClick={() => toggle(i)}
+                  onClick={() => onToggle?.(i)}
                   aria-pressed={s.done}
                   aria-label={`${s.done ? 'Desmarcar' : 'Marcar hecha'} la serie ${i + 1} de ${name}`}
                 >
@@ -310,5 +318,37 @@ export function ExerciseCard({
         <Icon name="plus" size={16} /> Añadir serie
       </button>
     </section>
+  );
+}
+
+/** Casilla de peso, repeticiones, etc.: al tocarla se abre el teclado. */
+function SetCell({
+  label,
+  value,
+  hint,
+  on,
+  onClick,
+}: {
+  label: string;
+  value: number | undefined;
+  hint: number | undefined;
+  on: boolean;
+  onClick: () => void;
+}) {
+  const ref = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (on) ref.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [on]);
+  const shown = value ?? hint;
+  return (
+    <button
+      ref={ref}
+      type="button"
+      className={`set-input${value === undefined ? ' hinted' : ''}${on ? ' on' : ''}`}
+      onClick={onClick}
+      aria-label={`${label}: ${value !== undefined ? comma(value) : hint !== undefined ? `sugerido ${comma(hint)}` : 'vacío'}`}
+    >
+      {shown !== undefined ? comma(shown) : ''}
+    </button>
   );
 }

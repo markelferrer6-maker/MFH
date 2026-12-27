@@ -2,8 +2,15 @@
  * Fitness: tema único, negro con acento verde lima.
  * La profundidad se da con tres niveles de superficie, no con bordes.
  */
+@font-face { font-family: 'Barlow Condensed'; font-weight: 600; font-style: normal; font-display: swap; src: url('./assets/fonts/barlow-condensed-latin-600-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Barlow Condensed'; font-weight: 700; font-style: normal; font-display: swap; src: url('./assets/fonts/barlow-condensed-latin-700-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Barlow Condensed'; font-weight: 700; font-style: italic; font-display: swap; src: url('./assets/fonts/barlow-condensed-latin-700-italic.woff2') format('woff2'); }
+
 :root {
   color-scheme: dark;
+
+  /* Titulares y cifras: condensada deportiva. El texto corrido sigue con la del sistema. */
+  --display: 'Barlow Condensed', 'Avenir Next Condensed', 'Arial Narrow', sans-serif;
 
   /* Color */
   --bg: #08090a;
@@ -418,12 +425,174 @@ button.list-item:active { background: var(--surface-2); }
 .goal-bar { height: 8px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
 .goal-bar span { display: block; height: 100%; border-radius: 999px; background: var(--accent); transition: width 0.3s var(--ease); }
 
+/* --- Tipografía de marca --------------------------------------------- */
+.topbar h1, .hero h2, .section-title, .sheet-head h2, .card h2, .ex-title, .big-num, .stat .value, .day-badge b, .record-value,
+.input.title-input, .crash h1, .guided-title h2 { font-family: var(--display); font-weight: 700; letter-spacing: 0; }
+.topbar.large h1 { font-size: 42px; font-style: italic; line-height: 1; text-transform: uppercase; }
+.topbar.sub h1 { font-size: 22px; line-height: 1.05; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.card h2, .ex-title { font-size: 22px; line-height: 1.1; }
+.hero h2 { font-size: 34px; font-style: italic; line-height: 1; }
+.section-title { font-size: 26px; font-style: italic; text-transform: uppercase; }
+h3.section-title { font-family: inherit; font-size: 13px; font-style: normal; letter-spacing: 0.08em; }
+.sheet-head h2 { font-size: 26px; }
+.big-num { font-size: 40px; line-height: 1; }
+.big-num small { font-family: -apple-system, BlinkMacSystemFont, sans-serif; }
+.stat .value { font-size: 28px; line-height: 1.05; }
+.day-badge b { font-size: 23px; line-height: 1; }
+.record-value { font-size: 21px; }
+.input.title-input { font-size: 26px; }
+.card.tappable.row { display: flex; }
+
+/* --- Avisos ----------------------------------------------------------- */
+/* Arriba, para no tapar el botón de marcar la serie ni el teclado. */
+.toast-slot { position: fixed; top: calc(var(--safe-t) + 8px); left: 0; right: 0; z-index: 45; max-width: 640px; margin: 0 auto; padding: 0 12px; pointer-events: none; }
+.toast { pointer-events: auto; animation: drop 0.28s var(--ease); }
+.toast .title, .toast .small { white-space: normal; }
+.toast .btn.sm { background: var(--accent-soft); color: var(--accent); flex: none; }
+.toast-icon { width: 40px; height: 40px; border-radius: 50%; flex: none; display: flex; align-items: center; justify-content: center; background: var(--surface-2); color: var(--accent); }
+.floatbar .toast-icon { background: var(--surface); }
+.toast.accent { background: var(--accent); color: var(--on-accent); }
+.toast.accent .small { color: color-mix(in srgb, var(--on-accent) 78%, transparent); }
+.toast.accent .toast-icon { background: var(--on-accent); color: var(--accent); animation: pop 0.4s var(--ease); }
+
+/* --- Teclado de series ------------------------------------------------- */
+.keypad { position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; background: var(--surface); border-radius: var(--r-xl) var(--r-xl) 0 0; box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.6), inset 0 1px 0 var(--line); animation: rise 0.22s var(--ease); }
+.keypad-inner { max-width: 640px; margin: 0 auto; padding: 8px 12px calc(var(--safe-b) + 10px); display: flex; flex-direction: column; gap: 8px; user-select: none; -webkit-user-select: none; }
+.keypad-head { padding-left: 6px; }
+.keypad-head .icon-btn { margin: -4px 0; }
+.keypad-values { gap: 8px; }
+.step { width: 52px; height: 58px; border-radius: var(--r-md); background: var(--surface-2); color: var(--accent); display: flex; align-items: center; justify-content: center; flex: none; transition: transform 0.1s, background 0.1s; }
+.step:active { background: var(--surface-3); transform: scale(0.94); }
+.keypad-value { flex: 1; min-width: 0; height: 58px; border-radius: var(--r-md); background: var(--surface-2); border: 2px solid transparent; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1; gap: 3px; }
+.keypad-value b { font-family: var(--display); font-size: 30px; font-variant-numeric: tabular-nums; }
+.keypad-value span { font-size: 11px; font-weight: 600; color: var(--muted); }
+.keypad-value.on { border-color: var(--accent); }
+.keypad-value.hinted b { color: var(--muted); }
+.keypad-extra { text-align: center; color: var(--muted); min-height: 18px; }
+.keypad-extra b { color: var(--text); }
+.keys { display: grid; grid-template-columns: repeat(3, 1fr) 1.25fr; grid-auto-rows: 50px; gap: 6px; }
+.key { border-radius: var(--r-sm); background: var(--surface-2); font-family: var(--display); font-weight: 600; font-size: 26px; display: flex; align-items: center; justify-content: center; }
+.key:active:not(:disabled) { background: var(--surface-3); }
+.keys .key:nth-child(3n + 1):not(.next):not(.done) { grid-column: 1; }
+.key.next, .key.done { grid-column: 4; font-family: inherit; font-size: 16px; font-weight: 700; }
+.key.next { grid-row: 1 / span 2; background: var(--surface-3); }
+.key.done { grid-row: 3 / span 2; background: var(--accent); color: var(--on-accent); }
+.key.done:active { background: var(--accent); opacity: 0.85; }
+/* Con el teclado abierto hace falta sitio para subir la casilla que se edita. */
+.keypad-open .content { padding-bottom: calc(var(--safe-b) + 400px); }
+.set-input { scroll-margin: calc(var(--safe-t) + 120px) 0 calc(var(--safe-b) + 400px); font-family: var(--display); font-size: 23px; }
+.set-input.hinted { color: var(--muted); font-weight: 600; }
+.set-input.on { border-color: var(--accent); }
+
+/* Serie y ejercicio en curso */
+.ex-card.current { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 45%, transparent); }
+.ex-card.current.in-superset { box-shadow: inset 4px 0 0 var(--ss), inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 45%, transparent); }
+.now .set-label { background: var(--text); color: var(--bg); }
+.now .set-check { box-shadow: inset 0 0 0 2px var(--accent); color: var(--accent); }
+
+/* --- Entreno guiado ---------------------------------------------------- */
+.guided-strip { display: flex; gap: 4px; margin: -6px 0; }
+.guided-strip .seg { flex: 1; min-width: 0; height: 32px; display: flex; align-items: center; position: relative; }
+.guided-strip .seg::before { content: ''; position: absolute; left: 0; right: 0; height: 6px; border-radius: 999px; background: var(--surface-3); }
+.guided-strip .seg span { position: relative; height: 6px; border-radius: 999px; background: var(--accent); transition: width 0.3s var(--ease); }
+.guided-strip .seg.on::before { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px var(--text); }
+/* El botón de marcar nunca queda fuera de la vista ni bajo la música. */
+.guided-main { position: sticky; bottom: calc(var(--safe-b) + var(--bottom-pad, 34px) - 22px); z-index: 2; box-shadow: 0 0 0 8px var(--surface); }
+.guided { padding: 0 0 14px; overflow: clip; display: flex; flex-direction: column; gap: 12px; }
+.guided > :not(.guided-photo):not(.guided-rest) { margin-left: 14px; margin-right: 14px; }
+.guided-photo { position: relative; display: block; width: 100%; height: clamp(112px, 21dvh, 240px); background: #fff; overflow: hidden; }
+.guided-photo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.guided-photo .end { animation: swap 3.2s infinite; }
+.guided-photo::after { content: ''; position: absolute; inset: 0; background: linear-gradient(to top, var(--surface), transparent 45%); }
+.guided-rest { min-height: clamp(112px, 21dvh, 240px); padding: 12px 12px 0; display: flex; align-items: center; justify-content: center; gap: 12px; background: radial-gradient(90% 100% at 50% 0%, var(--accent-soft), transparent); }
+.guided-rest-actions { gap: 6px; }
+.guided-rest-actions .btn.sm { padding: 0 11px; min-height: 44px; }
+.ring.large { width: clamp(98px, 15dvh, 130px); height: clamp(98px, 15dvh, 130px); }
+.ring.large .time { font-family: var(--display); font-size: 38px; }
+.ring.large .ring-track { stroke: var(--surface-3); stroke-width: 3; }
+.ring.large .ring-value { stroke-width: 3; }
+.guided-rest.finished .time { color: var(--accent); animation: pop 0.4s var(--ease); }
+.guided-title h2 { font-size: 30px; line-height: 1; }
+.guided-title .ss-label { padding: 0 0 4px; }
+.guided-sets { display: flex; flex-wrap: wrap; gap: 8px; }
+.set-pill { min-width: 44px; height: 40px; border-radius: 999px; background: var(--surface-2); color: var(--muted); font-weight: 800; display: flex; align-items: center; justify-content: center; }
+.set-pill.done { background: var(--accent-soft); color: var(--accent); }
+.set-pill.on { box-shadow: 0 0 0 2px var(--text); color: var(--text); }
+.set-pill.on.done { color: var(--accent); }
+.guided-values { display: flex; flex-direction: column; gap: 8px; }
+.guided-value { display: flex; align-items: stretch; gap: 8px; }
+.guided-value .step { width: 64px; height: 60px; }
+.guided-value .value { flex: 1; min-width: 0; height: 60px; border-radius: var(--r-md); background: var(--surface-2); display: flex; align-items: baseline; justify-content: center; gap: 8px; padding-top: 6px; }
+.guided-value .value b { font-family: var(--display); font-size: 50px; line-height: 1; font-variant-numeric: tabular-nums; }
+.guided-value .value span { font-size: 15px; font-weight: 600; color: var(--muted); }
+.guided-value .value.hinted b { color: color-mix(in srgb, var(--text) 72%, var(--surface-2)); }
+.guided-prev { text-align: center; }
+.guided-prev b { color: var(--text); }
+.guided-main { min-height: 64px; border-radius: var(--r-lg); font-size: 20px; width: auto !important; }
+.guided-foot { display: flex; align-items: center; gap: 8px; }
+.guided-foot .ellipsis { flex: 1; min-width: 0; text-align: right; }
+/* Pantallas bajas (o Safari con sus barras): que quepan los números y el botón. */
+@media (max-height: 740px) {
+  .guided-photo { height: 88px; }
+  .guided-rest { min-height: 88px; padding-top: 8px; }
+  .ring.large { width: 82px; height: 82px; }
+  .ring.large .time { font-size: 30px; }
+  .guided { gap: 9px; }
+  .guided-main { min-height: 58px; }
+}
+.guided-end { align-items: center; text-align: center; padding: 28px 16px 16px; }
+.end-badge { width: 88px; height: 88px; border-radius: 50%; background: var(--accent); color: var(--on-accent); display: flex; align-items: center; justify-content: center; animation: pop 0.4s var(--ease); flex: none; }
+.end-badge.small { width: 52px; height: 52px; }
+.end-badge.rest { background: var(--surface-2); color: var(--accent); }
+.stopwatch-time { text-align: center; font-family: var(--display); font-weight: 700; font-size: 84px; line-height: 1; padding: 12px 0; font-variant-numeric: tabular-nums; }
+
+/* --- Figura muscular pequeña, plan, resumen y logros -------------------- */
+.glyph { display: flex; gap: 2px; flex: none; }
+.glyph svg { height: 72px; width: auto; display: block; }
+.glyph.large { justify-content: center; gap: 14px; padding: 8px 0 2px; }
+.glyph.large svg { height: 190px; }
+.glyph .body-part { fill: var(--surface-3); }
+.glyph .body-outline { stroke-width: 1; }
+.glyph.large .muscle { animation: light 0.7s 0.15s backwards; }
+.today-top { display: flex; align-items: center; gap: 14px; }
+.today-top .grow { flex: 1; min-width: 0; }
+.today-card .glyph svg { height: 112px; }
+.today-card:not(.hero) h2 { font-size: 26px; }
+.routine-top { display: flex; align-items: center; gap: 6px; }
+.routine-top .icon-btn { margin-right: -8px; align-self: flex-start; }
+.routine-open { flex: 1; min-width: 0; text-align: left; }
+.week-day.planned .dot { box-shadow: inset 0 0 0 2px var(--accent); opacity: 1; }
+.week-day.today.planned .dot { box-shadow: inset 0 0 0 2px var(--accent), 0 0 0 2px var(--surface), 0 0 0 4px var(--text); }
+.plan-day { min-height: 92px; }
+.plan-day .title { font-family: var(--display); font-weight: 700; font-size: 23px; line-height: 1.15; }
+.eyebrow.today { color: var(--accent); }
+.summary { text-align: center; display: flex; flex-direction: column; gap: 8px; }
+.summary-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 6px; }
+.summary-stats b { display: block; font-family: var(--display); font-size: 32px; line-height: 1; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.summary-stats span { font-size: 12px; font-weight: 600; color: var(--muted); }
+.summary-streak { display: flex; align-items: center; justify-content: center; gap: 6px; font-weight: 600; }
+.summary-streak svg { color: var(--accent); }
+.badges { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.badge { background: var(--surface-2); border-radius: var(--r-md); padding: 12px; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.badge b { font-family: var(--display); font-size: 27px; line-height: 1; font-variant-numeric: tabular-nums; }
+.badge-icon { width: 40px; height: 40px; border-radius: 50%; background: var(--surface-3); color: var(--muted); display: flex; align-items: center; justify-content: center; flex: none; margin-bottom: 4px; }
+.badge.won .badge-icon, .badge-icon.won { background: var(--accent); color: var(--on-accent); }
+.badge-icon.won { margin: 0; }
+.badge .goal-bar { background: var(--surface-3); margin: 6px 0 2px; display: block; }
+.badge-next { font-size: 12px; color: var(--muted); }
+.crash { padding-top: calc(var(--safe-t) + 60px); }
+.crash h1 { font-size: 34px; }
+
 /* --- Movimiento ------------------------------------------------------ */
 @keyframes fade { from { opacity: 0; } }
 @keyframes rise { from { transform: translateY(40px); opacity: 0; } }
 @keyframes enter { from { opacity: 0; transform: translateY(6px); } }
 @keyframes pop { 0% { transform: scale(0.8); } 60% { transform: scale(1.08); } 100% { transform: scale(1); } }
+@keyframes drop { from { transform: translateY(-40px); opacity: 0; } }
+@keyframes swap { 0%, 42% { opacity: 0; } 50%, 92% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes light { from { fill: var(--map-empty); } }
 @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(198, 244, 50, 0.5); } 100% { box-shadow: 0 0 0 10px rgba(198, 244, 50, 0); } }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
+  .guided-photo .end { opacity: 0; }
 }

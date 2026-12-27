@@ -3,8 +3,9 @@ import { useMemo, useState } from 'react';
 import { db } from '../db/db';
 import { SPORTS, uid, type Activity, type Exercise, type Routine, type Sport, type Workout } from '../db/schema';
 import { totals } from '../domain/cardio';
-import { activityByDay, dayKey, weekStart, weekStreak } from '../domain/stats';
-import { lastDoneByRoutine, suggestRoutine } from '../domain/workout';
+import { DAY_LETTERS, DAY_NAMES, normalizePlan, todayPlan, type Today, type WeekPlan } from '../domain/plan';
+import { activityByDay, dayKey, musclesOf, weekStart, weekStreak } from '../domain/stats';
+import { lastDoneByRoutine } from '../domain/workout';
 import { daysBetween, relDay } from '../lib/format';
 import { fmtKm } from '../lib/cardioFormat';
 import { fmtNum } from '../lib/format';
@@ -13,8 +14,10 @@ import { navigate } from '../lib/router';
 import { actionSheet, confirmDialog } from '../ui/dialogs';
 import { ThumbStrip } from '../ui/ExerciseHelp';
 import { Icon } from '../ui/Icon';
+import { MuscleGlyph } from '../ui/MuscleMap';
 import { Page } from '../ui/layout';
 import { startWorkout } from './actions';
+import { addMeasure, fmtMeasure } from './Body';
 
 const isStandalone = (): boolean =>
   window.matchMedia('(display-mode: standalone)').matches ||
@@ -49,18 +52,18 @@ function InstallHint() {
   );
 }
 
-const DAY_LETTERS = ['L', 'M', 'X', 'J', 'V', 'S', 'D'];
-const DAY_NAMES = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
 
 /** La semana en curso, de lunes a domingo, con los días entrenados marcados. */
 function WeekCard({
   done,
   activities,
   goals,
+  plan,
 }: {
   done: Workout[];
   activities: Activity[];
   goals: Partial<Record<Sport, number>>;
+  plan: WeekPlan | null;
 }) {
   const now = new Date();
   const start = weekStart(now);
@@ -85,24 +88,29 @@ function WeekCard({
           </div>
         </div>
         {streak > 1 && (
-          <span className="chip accent">
+          <span className="chip accent" aria-label={`Racha: ${streak} semanas seguidas`}>
             <Icon name="flame" size={16} />
-            {streak} semanas seguidas
+            {streak} sem.
           </span>
         )}
+        <button className="chip" onClick={() => navigate('/plan')}>
+          <Icon name="calendar" size={16} />
+          {plan ? 'Plan' : 'Planificar'}
+        </button>
       </div>
       <div className="week-days" role="list">
         {DAY_LETTERS.map((letter, i) => {
           const date = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
           const key = dayKey(date);
           const trained = days.has(key);
-          const cls = `week-day${trained ? ' on' : ''}${key === today ? ' today' : ''}${key > today ? ' future' : ''}`;
+          const planned = Boolean(plan?.[i]) && !trained && key >= today;
+          const cls = `week-day${trained ? ' on' : ''}${key === today ? ' today' : ''}${key > today ? ' future' : ''}${planned ? ' planned' : ''}`;
           return (
             <div
               key={key}
               className={cls}
               role="listitem"
-              aria-label={`${DAY_NAMES[i]} ${date.getDate()}: ${trained ? 'entrenado' : key > today ? 'aún no ha llegado' : 'sin entreno'}`}
+              aria-label={`${DAY_NAMES[i]} ${date.getDate()}: ${trained ? 'entrenado' : planned ? 'toca entrenar' : key > today ? 'aún no ha llegado' : 'sin entreno'}`}
             >
               <span className="dot">{trained ? <Icon name="check" size={18} /> : date.getDate()}</span>
               <span aria-hidden="true">{letter}</span>
@@ -127,17 +135,71 @@ function WeekCard({
   );
 }
 
-/** Los grupos musculares que más pesan en una rutina, para etiquetarla. */
-function topMuscles(routine: Routine, exercises: Map<string, Exercise>, max = 3): string[] {
-  const counts = new Map<string, number>();
-  for (const e of routine.exercises) {
-    const muscle = exercises.get(e.exerciseId)?.muscle;
-    if (muscle) counts.set(muscle, (counts.get(muscle) ?? 0) + e.sets.length);
+const dayName = (day: number): string => DAY_NAMES[day].toLowerCase();
+
+/** Lo primero que se ve: qué toca hoy y un botón para empezar. */
+function TodayCard({
+  today,
+  exercises,
+  lastDone,
+}: {
+  today: Today;
+  exercises: Map<string, Exercise>;
+  lastDone: Map<string, string>;
+}) {
+  if (today.kind === 'none') return null;
+  if (today.kind === 'routine') {
+    const { routine } = today;
+    const last = lastDone.get(routine.id);
+    const sets = routine.exercises.reduce((n, e) => n + e.sets.length, 0);
+    return (
+      <div className="card hero stack today-card">
+        <div className="today-top">
+          <div className="grow">
+            <div className="eyebrow">{today.planned ? 'Hoy toca' : 'Te sugiero'}</div>
+            <h2>{routine.name}</h2>
+            <p className="small muted">
+              {routine.exercises.length} ejercicios · {sets} series
+              {last && (
+                <>
+                  <br />
+                  Última vez {relDay(last)}
+                </>
+              )}
+            </p>
+          </div>
+          <MuscleGlyph values={musclesOf(routine.exercises, exercises)} />
+        </div>
+        <button className="btn primary block lg" onClick={() => startWorkout(routine)}>
+          <Icon name="play" size={18} /> Empezar entreno
+        </button>
+      </div>
+    );
   }
-  return [...counts]
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, max)
-    .map(([m]) => m);
+  const missed = today.kind === 'rest' ? today.missed : undefined;
+  return (
+    <div className="card stack today-card">
+      <div className="today-top">
+        <span className={`end-badge small${today.kind === 'done' ? '' : ' rest'}`}>
+          <Icon name={today.kind === 'done' ? 'check' : 'moon'} size={26} />
+        </span>
+        <div className="grow">
+          <div className="eyebrow">{today.kind === 'done' ? 'Hecho por hoy' : 'Hoy'}</div>
+          <h2>{today.kind === 'done' ? today.routine.name : 'Día de descanso'}</h2>
+          {today.next && (
+            <p className="small muted">
+              Siguiente: {today.next.routine.name}, {dayName(today.next.day)}
+            </p>
+          )}
+        </div>
+      </div>
+      {missed && (
+        <button className="btn soft block" onClick={() => startWorkout(missed.routine)}>
+          <Icon name="play" size={16} /> Recuperar {missed.routine.name} del {dayName(missed.day)}
+        </button>
+      )}
+    </div>
+  );
 }
 
 const eyebrowFmt = new Intl.DateTimeFormat('es-ES', { weekday: 'long', day: 'numeric', month: 'long' });
@@ -151,7 +213,9 @@ export function Home() {
   const activities = useActivities();
 
   const lastDone = useMemo(() => lastDoneByRoutine(done ?? []), [done]);
-  const suggested = useMemo(() => suggestRoutine(routines ?? [], done ?? []), [routines, done]);
+  const plan = useMemo(() => normalizePlan(settings.weekPlan, routines ?? []), [settings.weekPlan, routines]);
+  const today = useMemo(() => todayPlan(plan, routines ?? [], done ?? []), [plan, routines, done]);
+  const weight = useLiveQuery(async () => (await db.measurements.where('kind').equals('weight').sortBy('date')).at(-1), []);
   const eyebrow = eyebrowFmt.format(new Date());
 
   if (!routines || !done || !exercises || !activities || active === undefined) {
@@ -204,6 +268,29 @@ export function Home() {
     <Page title="Fitness" eyebrow={eyebrow}>
       <InstallHint />
 
+      {!active && <TodayCard today={today} exercises={exercises} lastDone={lastDone} />}
+
+      {done.length + activities.length > 0 && (
+        <WeekCard done={done} activities={activities} goals={settings.cardioGoalKm ?? {}} plan={plan} />
+      )}
+
+      {done.length > 0 && (
+        <button className="card tappable row" onClick={() => addMeasure('weight')}>
+          <span className="toast-icon">
+            <Icon name="scale" size={20} />
+          </span>
+          <span className="grow">
+            <b>{weight ? fmtMeasure('weight', weight.value) : 'Peso corporal'}</b>
+            <span className="small muted" style={{ display: 'block' }}>
+              {weight ? `Peso corporal · ${relDay(weight.date)}` : 'Toca para apuntarlo'}
+            </span>
+          </span>
+          <span className="muted">
+            <Icon name="plus" size={20} />
+          </span>
+        </button>
+      )}
+
       {needsBackup && (
         <div className="card card-warn banner">
           <span className="banner-icon">
@@ -221,26 +308,6 @@ export function Home() {
               Ir a copias
             </button>
           </div>
-        </div>
-      )}
-
-      {done.length + activities.length > 0 && (
-        <WeekCard done={done} activities={activities} goals={settings.cardioGoalKm ?? {}} />
-      )}
-
-      {!active && suggested && (
-        <div className="card hero stack">
-          <div>
-            <div className="eyebrow">Hoy toca</div>
-            <h2>{suggested.name}</h2>
-            <div className="small muted" style={{ marginTop: 4 }}>
-              {countLabel(suggested)} · última vez {relDay(lastDone.get(suggested.id)!)}
-            </div>
-          </div>
-          <ThumbStrip exercises={exercisesOf(suggested)} max={4} />
-          <button className="btn primary block lg" onClick={() => startWorkout(suggested)}>
-            <Icon name="play" size={18} /> Empezar entreno
-          </button>
         </div>
       )}
 
@@ -262,29 +329,26 @@ export function Home() {
       <h2 className="section-title">Rutinas</h2>
       {routines.map((r, i) => {
         const last = lastDone.get(r.id);
-        const muscles = topMuscles(r, exercises, 2);
+        const muscles = musclesOf(r.exercises, exercises);
         return (
           <div className="card stack" key={r.id}>
-            <div className="row">
-              <button className="grow" style={{ textAlign: 'left' }} onClick={() => navigate(`/routine/${r.id}`)}>
+            <div className="routine-top">
+              <button className="grow routine-open" onClick={() => navigate(`/routine/${r.id}`)}>
                 <h2>{r.name}</h2>
-                <div className="small muted">
+                <span className="small muted">
                   {countLabel(r)}
-                  {last ? ` · última vez ${relDay(last)}` : ' · sin hacer todavía'}
-                </div>
+                  <br />
+                  {last ? `Última vez ${relDay(last)}` : 'Sin hacer todavía'}
+                </span>
               </button>
+              <MuscleGlyph values={muscles} />
               <button className="icon-btn" onClick={() => menu(r, i)} aria-label={`Opciones de ${r.name}`}>
                 <Icon name="more" />
               </button>
             </div>
-            <ThumbStrip exercises={exercisesOf(r)} max={4} />
             <div className="row">
-              <div className="chips nowrap grow">
-                {muscles.map((m) => (
-                  <span className="chip tag" key={m}>
-                    {m}
-                  </span>
-                ))}
+              <div className="grow">
+                <ThumbStrip exercises={exercisesOf(r)} max={3} />
               </div>
               <button className="btn sm soft" onClick={() => startWorkout(r)} aria-label={`Empezar ${r.name}`}>
                 <Icon name="play" size={16} /> Empezar

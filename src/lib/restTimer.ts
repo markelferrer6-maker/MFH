@@ -43,6 +43,17 @@ function syncBeep(): void {
   else cancelBeep();
 }
 
+// Mientras la app está en segundo plano el reloj del audio se para y el pitido programado se
+// retrasaría: al volver se reanuda y se programa de nuevo con lo que queda.
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible' || !state?.sound) return;
+    if (state.endsAt <= Date.now()) return cancelBeep();
+    primeAudio();
+    syncBeep();
+  });
+}
+
 export const restTimer = {
   get: (): RestState | null => state,
   subscribe(cb: () => void): () => void {

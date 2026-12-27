@@ -20,7 +20,7 @@ import { BarChart, LineChart } from '../ui/charts';
 import { Sheet, actionSheet, confirmDialog } from '../ui/dialogs';
 import { ExerciseImagesCompact, ExerciseThumbImage } from '../ui/ExerciseHelp';
 import { CardioSection } from './CardioProgress';
-import { BodyWeightCard, CalendarCard, MuscleCard } from './ProgressWidgets';
+import { AchievementsCard, BodyWeightCard, CalendarCard, MuscleCard } from './ProgressWidgets';
 import { ExerciseForm, ExercisePicker, fold } from '../ui/ExercisePicker';
 import { Icon } from '../ui/Icon';
 import { Page } from '../ui/layout';
@@ -112,6 +112,7 @@ export function Progress() {
       <MuscleCard done={done} exercises={exerciseMap} />
       <BodyWeightCard />
       <CardioSection activities={activities} />
+      <AchievementsCard done={done} activities={activities} exercises={exerciseMap} />
 
       <h2 className="section-title">Ejercicios</h2>
       <label className="search">
