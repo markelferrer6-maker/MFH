@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import { FIELD_LABELS, TYPE_FIELDS, type Exercise, type SetField, type Workout, type WorkoutExercise, type WorkoutSet } from '../db/schema';
+import type { Line } from '../domain/coach';
 import { nextPending, setPosition, type SetRef } from '../domain/workout';
 import { clock, setSummary } from '../lib/format';
 import { imagesFor } from '../lib/exerciseImages';
 import { restTimer } from '../lib/restTimer';
+import { CoachLine } from '../ui/Coach';
 import { openSheet } from '../ui/dialogs';
 import { pickRest, pickRpe, restLabel, withRpe } from '../ui/ExerciseCard';
 import { ExerciseImagesView } from '../ui/ExerciseHelp';
@@ -25,6 +27,8 @@ export function GuidedWorkout({
   onGoTo,
   onFinish,
   onList,
+  line,
+  coachName,
 }: {
   workout: Workout;
   exercises: Map<string, Exercise>;
@@ -37,6 +41,9 @@ export function GuidedWorkout({
   onGoTo: (exerciseIndex: number) => void;
   onFinish: () => void;
   onList: () => void;
+  /** Comentario del entrenador sobre la última serie. */
+  line?: Line;
+  coachName: string;
 }) {
   // Serie elegida a mano; si no, la que toca.
   const [picked, setPicked] = useState<SetRef | null>(null);
@@ -97,6 +104,7 @@ export function GuidedWorkout({
           </span>
           <h2>Todo hecho</h2>
           <p className="muted">Has completado todas las series de hoy.</p>
+          {line && <CoachLine line={line} name={coachName} />}
           <button className="btn primary block lg" onClick={onFinish}>
             Terminar entreno
           </button>
@@ -181,6 +189,8 @@ export function GuidedWorkout({
             <img key={images.end} className="end" src={images.end} width={480} height={320} alt="" />
           </button>
         ) : null}
+
+        {line && <CoachLine line={line} name={coachName} />}
 
         <div className="guided-title">
           {superset && (

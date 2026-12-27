@@ -6,13 +6,15 @@ import type { Snapshot } from '../db/schema';
 import { listSnapshots, restoreSnapshot, safetyReason, takeSafetyCopy } from '../db/snapshots';
 import { clearAllDrafts } from '../lib/drafts';
 import { clock, fmtDate, fmtTime, relDay } from '../lib/format';
-import { useSettings } from '../lib/hooks';
+import { coachSettings, useSettings } from '../lib/hooks';
+import { navigate } from '../lib/router';
 import { restTimer } from '../lib/restTimer';
 import { spotify } from '../lib/spotify';
-import { actionSheet, confirmDialog } from '../ui/dialogs';
+import { actionSheet, confirmDialog, promptDialog } from '../ui/dialogs';
 import { Icon } from '../ui/Icon';
 import { Page } from '../ui/layout';
 import { exportCsv, exportToFile } from './actions';
+import { patchCoach } from './coachActions';
 import { SpotifySettings } from './SpotifySettings';
 
 declare const __BUILD_DATE__: string;
@@ -21,6 +23,7 @@ type Notice = { ok: boolean; text: string };
 
 export function Settings() {
   const settings = useSettings();
+  const coach = coachSettings(settings);
   const counts = useLiveQuery(
     async () => ({
       workouts: await db.workouts.where('status').equals('done').count(),
@@ -279,6 +282,46 @@ export function Settings() {
             {settings.defaultRest > 0 ? clock(settings.defaultRest) : 'Sin descanso'}
           </button>
         </div>
+      </div>
+
+      <h2 className="section-title">Entrenador</h2>
+      <div className="card group">
+        <label className="switch-row">
+          <span className="grow">
+            Mostrar a {coach.name}
+            <span className="small muted" style={{ display: 'block' }}>
+              Consejos en Inicio, al entrenar y al terminar.
+            </span>
+          </span>
+          <input className="switch" type="checkbox" checked={!coach.hidden} onChange={(e) => patchCoach({ hidden: !e.target.checked })} />
+        </label>
+        {!coach.hidden && (
+          <>
+            <label className="switch-row">
+              <span className="grow">Comentarios durante el entreno</span>
+              <input className="switch" type="checkbox" checked={!coach.muted} onChange={(e) => patchCoach({ muted: !e.target.checked })} />
+            </label>
+            <div className="switch-row">
+              <span className="grow">Nombre</span>
+              <button
+                className="chip"
+                onClick={async () => {
+                  const name = await promptDialog({ title: 'Nombre del entrenador', initial: coach.name });
+                  if (name) await patchCoach({ name: name.slice(0, 20) });
+                }}
+              >
+                <Icon name="edit" size={16} />
+                {coach.name}
+              </button>
+            </div>
+            <div className="switch-row">
+              <span className="grow">Consejos y objetivo</span>
+              <button className="chip" onClick={() => navigate('/coach')}>
+                Abrir
+              </button>
+            </div>
+          </>
+        )}
       </div>
 
       <h2 className="section-title">Spotify</h2>

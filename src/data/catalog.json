@@ -311,5 +311,253 @@
     "muscle": "Cardio",
     "type": "duration",
     "image": "Stairmaster"
+  },
+  {
+    "id": "press-pecho-maquina",
+    "name": "Press de Pecho (Máquina)",
+    "muscle": "Pecho",
+    "type": "weight_reps",
+    "image": "Machine_Bench_Press",
+    "basic": true
+  },
+  {
+    "id": "press-inclinado-maquina",
+    "name": "Press Inclinado (Máquina)",
+    "muscle": "Pecho",
+    "type": "weight_reps",
+    "image": "Leverage_Incline_Chest_Press",
+    "basic": true
+  },
+  {
+    "id": "press-banca-barra",
+    "name": "Press de Banca (Barra)",
+    "muscle": "Pecho",
+    "type": "weight_reps",
+    "image": "Barbell_Bench_Press_-_Medium_Grip",
+    "basic": true
+  },
+  {
+    "id": "press-banca-mancuernas",
+    "name": "Press de Banca (Mancuerna)",
+    "muscle": "Pecho",
+    "type": "weight_reps",
+    "image": "Dumbbell_Bench_Press",
+    "basic": true
+  },
+  {
+    "id": "press-inclinado-mancuernas",
+    "name": "Press Inclinado (Mancuerna)",
+    "muscle": "Pecho",
+    "type": "weight_reps",
+    "image": "Incline_Dumbbell_Press",
+    "basic": true
+  },
+  {
+    "id": "pec-deck",
+    "name": "Pec Deck (Máquina)",
+    "muscle": "Pecho",
+    "type": "weight_reps",
+    "image": "Butterfly",
+    "basic": true
+  },
+  {
+    "id": "flexiones",
+    "name": "Flexiones",
+    "muscle": "Pecho",
+    "type": "reps",
+    "image": "Pushups",
+    "basic": true
+  },
+  {
+    "id": "jalon-pecho",
+    "name": "Jalón al Pecho (Polea)",
+    "muscle": "Dorsales",
+    "type": "weight_reps",
+    "image": "Wide-Grip_Lat_Pulldown",
+    "basic": true
+  },
+  {
+    "id": "dominadas",
+    "name": "Dominadas",
+    "muscle": "Dorsales",
+    "type": "reps",
+    "image": "Pullups",
+    "basic": true
+  },
+  {
+    "id": "remo-polea",
+    "name": "Remo Sentado (Polea)",
+    "muscle": "Espalda alta",
+    "type": "weight_reps",
+    "image": "Seated_Cable_Rows",
+    "basic": true
+  },
+  {
+    "id": "remo-mancuerna",
+    "name": "Remo a una Mano (Mancuerna)",
+    "muscle": "Espalda alta",
+    "type": "weight_reps",
+    "image": "One-Arm_Dumbbell_Row",
+    "basic": true
+  },
+  {
+    "id": "press-hombros-maquina",
+    "name": "Press de Hombros (Máquina)",
+    "muscle": "Hombros",
+    "type": "weight_reps",
+    "image": "Machine_Shoulder_Military_Press",
+    "basic": true
+  },
+  {
+    "id": "press-hombros-mancuernas",
+    "name": "Press de Hombros Sentado (Mancuerna)",
+    "muscle": "Hombros",
+    "type": "weight_reps",
+    "image": "Seated_Dumbbell_Press",
+    "basic": true
+  },
+  {
+    "id": "elevacion-lateral-mancuerna",
+    "name": "Elevación Lateral (Mancuerna)",
+    "muscle": "Hombros",
+    "type": "weight_reps",
+    "image": "Side_Lateral_Raise",
+    "basic": true
+  },
+  {
+    "id": "curl-mancuernas",
+    "name": "Curl de Bíceps (Mancuerna)",
+    "muscle": "Bíceps",
+    "type": "weight_reps",
+    "image": "Dumbbell_Bicep_Curl",
+    "basic": true
+  },
+  {
+    "id": "curl-martillo",
+    "name": "Curl Martillo (Mancuerna)",
+    "muscle": "Bíceps",
+    "type": "weight_reps",
+    "image": "Hammer_Curls",
+    "basic": true
+  },
+  {
+    "id": "triceps-cuerda",
+    "name": "Extensión de Tríceps con Cuerda (Polea)",
+    "muscle": "Tríceps",
+    "type": "weight_reps",
+    "image": "Triceps_Pushdown_-_Rope_Attachment",
+    "basic": true
+  },
+  {
+    "id": "triceps-frances-mancuernas",
+    "name": "Press Francés (Mancuerna)",
+    "muscle": "Tríceps",
+    "type": "weight_reps",
+    "image": "Lying_Dumbbell_Tricep_Extension",
+    "basic": true
+  },
+  {
+    "id": "prensa",
+    "name": "Prensa de Piernas",
+    "muscle": "Cuádriceps",
+    "type": "weight_reps",
+    "image": "Leg_Press",
+    "basic": true
+  },
+  {
+    "id": "extension-pierna",
+    "name": "Extensión de Pierna (Máquina)",
+    "muscle": "Cuádriceps",
+    "type": "weight_reps",
+    "image": "Leg_Extensions",
+    "basic": true
+  },
+  {
+    "id": "sentadilla-goblet",
+    "name": "Sentadilla Goblet (Mancuerna)",
+    "muscle": "Cuádriceps",
+    "type": "weight_reps",
+    "image": "Goblet_Squat",
+    "basic": true
+  },
+  {
+    "id": "zancadas",
+    "name": "Zancadas (Mancuerna)",
+    "muscle": "Cuádriceps",
+    "type": "weight_reps",
+    "image": "Dumbbell_Lunges",
+    "basic": true
+  },
+  {
+    "id": "curl-femoral-sentado",
+    "name": "Curl Femoral Sentado (Máquina)",
+    "muscle": "Isquios",
+    "type": "weight_reps",
+    "image": "Seated_Leg_Curl",
+    "basic": true
+  },
+  {
+    "id": "curl-femoral-tumbado",
+    "name": "Curl Femoral Tumbado (Máquina)",
+    "muscle": "Isquios",
+    "type": "weight_reps",
+    "image": "Lying_Leg_Curls",
+    "basic": true
+  },
+  {
+    "id": "peso-muerto-rumano-mancuernas",
+    "name": "Peso Muerto Rumano (Mancuerna)",
+    "muscle": "Isquios",
+    "type": "weight_reps",
+    "image": "Stiff-Legged_Dumbbell_Deadlift",
+    "basic": true
+  },
+  {
+    "id": "hip-thrust-barra",
+    "name": "Hip Thrust (Barra)",
+    "muscle": "Glúteos",
+    "type": "weight_reps",
+    "image": "Barbell_Hip_Thrust",
+    "basic": true
+  },
+  {
+    "id": "abduccion-cadera",
+    "name": "Abducción de Cadera (Máquina)",
+    "muscle": "Abductores",
+    "type": "weight_reps",
+    "image": "Thigh_Abductor",
+    "basic": true
+  },
+  {
+    "id": "gemelos-sentado",
+    "name": "Elevación de Gemelos Sentado (Máquina)",
+    "muscle": "Gemelos",
+    "type": "weight_reps",
+    "image": "Seated_Calf_Raise",
+    "basic": true
+  },
+  {
+    "id": "plancha",
+    "name": "Plancha",
+    "muscle": "Abdominales",
+    "type": "duration",
+    "image": "Plank",
+    "basic": true
+  },
+  {
+    "id": "crunch",
+    "name": "Crunch Abdominal",
+    "muscle": "Abdominales",
+    "type": "reps",
+    "image": "Crunches",
+    "basic": true
+  },
+  {
+    "id": "cinta",
+    "name": "Cinta de Correr",
+    "muscle": "Cardio",
+    "type": "distance_duration",
+    "image": "Running_Treadmill",
+    "basic": true
   }
 ]

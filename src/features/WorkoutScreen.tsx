@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { db, setSetting } from '../db/db';
 import type { ExerciseType, Workout, WorkoutExercise } from '../db/schema';
 import { takeSnapshot } from '../db/snapshots';
+import { liveLine, type Line } from '../domain/coach';
 import { RECORD_LABELS, RECORD_UNITS, exerciseSessions, liveRecord } from '../domain/stats';
 import {
   carryWeights,
@@ -15,7 +16,7 @@ import {
   type SetRef,
 } from '../domain/workout';
 import { clock, fmt1, fmtDuration, fmtTime } from '../lib/format';
-import { useDoneWorkouts, useExerciseMap, useNow, useSettings, useWakeLock } from '../lib/hooks';
+import { coachSettings, useDoneWorkouts, useExerciseMap, useNow, useSettings, useWakeLock } from '../lib/hooks';
 import { restTimer } from '../lib/restTimer';
 import { goBack, navigate } from '../lib/router';
 import { actionSheet, confirmDialog, promptDialog } from '../ui/dialogs';
@@ -40,6 +41,8 @@ export function WorkoutScreen() {
   const current = useRef<Workout | null>(null);
   // Ejercicio en el que se está: la siguiente serie se busca a partir de él.
   const [at, setAt] = useState(0);
+  // Comentario del entrenador sobre la última serie marcada.
+  const [line, setLine] = useState<Line | undefined>(undefined);
   const exercises = useExerciseMap();
   const history = useDoneWorkouts();
   const settings = useSettings();
@@ -94,6 +97,7 @@ export function WorkoutScreen() {
     const put = (sets: WorkoutExercise['sets'], extra: Partial<Workout> = {}) =>
       setItems(w.exercises.map((x, i) => (i === exerciseIndex ? { ...x, sets } : x)), extra);
     setAt(exerciseIndex);
+    setLine(undefined);
     if (item.sets[setIndex].done) {
       put(item.sets.map((s, j) => (j === setIndex ? { ...s, done: false } : s)));
       restTimer.stop();
@@ -116,6 +120,8 @@ export function WorkoutScreen() {
       });
     }
     const following = nextPending(current.current!, exerciseIndex);
+    const coach = coachSettings(settings);
+    if (!coach.hidden && !coach.muted) setLine(liveLine({ ...item, sets }, setIndex, { record: Boolean(record), last: !following }));
     if (following && item.restSeconds > 0) {
       // Debe llamarse aquí, dentro del toque, para que iOS permita el sonido.
       restTimer.start(item.restSeconds, `Después: ${exercises.get(current.current!.exercises[following.exerciseIndex].exerciseId)?.name ?? name}`, settings.sound);
@@ -266,7 +272,12 @@ export function WorkoutScreen() {
           next={next}
           onItems={(items) => setItems(items)}
           onToggle={toggle}
-          onGoTo={setAt}
+          onGoTo={(i) => {
+            setAt(i);
+            setLine(undefined);
+          }}
+          line={line}
+          coachName={coachSettings(settings).name}
           onFinish={finish}
           onList={() => setSetting('workoutView', 'list')}
         />

@@ -2,8 +2,10 @@ import { takeSnapshot } from './db/snapshots';
 import { useEffect, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { ActivityDetail } from './features/Activity';
 import { Body } from './features/Body';
+import { CoachScreen } from './features/CoachScreen';
 import { Home } from './features/Home';
 import { History, WorkoutDetail } from './features/History';
+import { ProgramBuilder } from './features/ProgramBuilder';
 import { ExerciseDetail, Progress } from './features/Progress';
 import { RoutineEditor } from './features/RoutineEditor';
 import { Settings } from './features/Settings';
@@ -41,6 +43,8 @@ export function App() {
   else if (section === 'exercise' && id) screen = <ExerciseDetail key={id} id={id} />;
   else if (section === 'summary' && id) screen = <Summary key={id} id={id} />;
   else if (section === 'plan') screen = <WeekPlanScreen />;
+  else if (section === 'coach') screen = <CoachScreen />;
+  else if (section === 'program') screen = <ProgramBuilder />;
   else if (section === 'body') screen = <Body />;
   else if (section === 'activity' && id) screen = <ActivityDetail key={id} id={id} />;
   else {

@@ -18,6 +18,7 @@ import { MuscleGlyph } from '../ui/MuscleMap';
 import { Page } from '../ui/layout';
 import { startWorkout } from './actions';
 import { addMeasure, fmtMeasure } from './Body';
+import { CoachCard } from './CoachScreen';
 
 const isStandalone = (): boolean =>
   window.matchMedia('(display-mode: standalone)').matches ||
@@ -268,6 +269,7 @@ export function Home() {
     <Page title="Fitness" eyebrow={eyebrow}>
       <InstallHint />
 
+      {!active && <CoachCard />}
       {!active && <TodayCard today={today} exercises={exercises} lastDone={lastDone} />}
 
       {done.length + activities.length > 0 && (
@@ -348,7 +350,7 @@ export function Home() {
             </div>
             <div className="row">
               <div className="grow">
-                <ThumbStrip exercises={exercisesOf(r)} max={3} />
+                <ThumbStrip exercises={exercisesOf(r)} max={r.exercises.length > 3 ? 2 : 3} />
               </div>
               <button className="btn sm soft" onClick={() => startWorkout(r)} aria-label={`Empezar ${r.name}`}>
                 <Icon name="play" size={16} /> Empezar
@@ -358,6 +360,9 @@ export function Home() {
         );
       })}
 
+      <button className="btn soft block" onClick={() => navigate('/program')}>
+        <Icon name="calendar" size={18} /> Créame un programa
+      </button>
       <div className="row">
         <button className="btn grow" onClick={() => navigate('/routine/new')}>
           <Icon name="plus" size={18} /> Nueva rutina

@@ -162,7 +162,14 @@ function parseProgression(v: unknown): Progression | null | undefined {
   const repMax = optNum(v.repMax);
   const increment = optNum(v.increment);
   if (repMin === undefined || repMax === undefined || increment === undefined || repMax < repMin) return undefined;
-  return { repMin, repMax, increment };
+  const p: Progression = { repMin, repMax, increment };
+  if (isObj(v.start)) {
+    const at = optStr(v.start.at);
+    const reps = optNum(v.start.reps);
+    const weightKg = optNum(v.start.weightKg);
+    if (at !== undefined && reps !== undefined) p.start = { at, reps, ...(weightKg !== undefined ? { weightKg } : {}) };
+  }
+  return p;
 }
 
 function parseSlot(v: unknown, where: string) {

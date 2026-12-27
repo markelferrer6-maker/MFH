@@ -102,6 +102,11 @@ export interface Progression {
   repMin: number;
   repMax: number;
   increment: number;
+  /**
+   * Punto de partida fijado a mano o por el entrenador: vale para la primera sesión posterior
+   * a `at`; desde entonces vuelve a mandar lo que se haya hecho.
+   */
+  start?: { at: string; weightKg?: number; reps: number };
 }
 
 export type MeasureKind = 'weight' | 'fat' | 'waist' | 'chest' | 'arm' | 'thigh' | 'hips';

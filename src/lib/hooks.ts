@@ -2,6 +2,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useMemo, useState } from 'react';
 import { db } from '../db/db';
 import type { Activity, Exercise, Sport, Workout } from '../db/schema';
+import type { Goal, ProgramInput } from '../domain/program';
 import { dayKey } from '../domain/stats';
 
 /** Fuerza un render cada `ms` milisegundos y devuelve la hora actual. */
@@ -39,6 +40,17 @@ export function useToday(): string {
   return day;
 }
 
+export interface CoachSettings {
+  name: string;
+  goal: Goal;
+  /** No se muestra en ningún sitio. */
+  hidden: boolean;
+  /** Sin comentarios durante el entreno. */
+  muted: boolean;
+}
+
+export const coachSettings = (s: Settings): CoachSettings => ({ name: 'Leo', goal: 'health', hidden: false, muted: false, ...s.coach });
+
 export interface Settings {
   keepAwake: boolean;
   sound: boolean;
@@ -57,6 +69,12 @@ export interface Settings {
   /** Objetivo de kilómetros semanales por deporte. */
   cardioGoalKm?: Partial<Record<Sport, number>>;
   lastBackupAt?: string;
+  /** El entrenador. Se lee con coachSettings. */
+  coach?: Partial<CoachSettings>;
+  /** Consejos descartados y cuándo. */
+  coachDismissed?: Record<string, string>;
+  /** Últimas respuestas al crear un programa. */
+  program?: Omit<ProgramInput, 'goal'>;
 }
 
 export const DEFAULT_SETTINGS: Settings = {

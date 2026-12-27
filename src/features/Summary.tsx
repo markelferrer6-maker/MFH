@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { achievements, newLevels } from '../domain/achievements';
+import { reviewWorkout } from '../domain/coach';
 import {
   RECORD_LABELS,
   RECORD_UNITS,
@@ -12,8 +13,9 @@ import {
   workoutVolume,
 } from '../domain/stats';
 import { fmt1, fmtDuration, fmtInt, relDay } from '../lib/format';
-import { useActivities, useDoneWorkouts, useExerciseMap } from '../lib/hooks';
+import { coachSettings, useActivities, useDoneWorkouts, useExerciseMap, useSettings } from '../lib/hooks';
 import { navigate } from '../lib/router';
+import { CoachBubble, CoachFigure } from '../ui/Coach';
 import { Icon } from '../ui/Icon';
 import { MuscleGlyph } from '../ui/MuscleMap';
 import { Page } from '../ui/layout';
@@ -42,6 +44,7 @@ export function Summary({ id }: { id: string }) {
   const history = useDoneWorkouts();
   const exercises = useExerciseMap();
   const activities = useActivities();
+  const coach = coachSettings(useSettings());
   const workout = history?.find((w) => w.id === id);
 
   const data = useMemo(() => {
@@ -53,6 +56,7 @@ export function Summary({ id }: { id: string }) {
       levels: newLevels(achievements(others, exercises, activities), achievements(history, exercises, activities)),
       streak: weekStreak(history, new Date(), activities),
       muscles: musclesOf(workout.exercises, exercises),
+      review: reviewWorkout(workout, history, exercises),
     };
   }, [workout, history, exercises, activities]);
 
@@ -66,7 +70,7 @@ export function Summary({ id }: { id: string }) {
   }
 
   const volume = workoutVolume(workout);
-  const { records, previous, levels, streak, muscles } = data;
+  const { records, previous, levels, streak, muscles, review } = data;
   const before = previous ? workoutVolume(previous) : 0;
   const change = before > 0 && volume > 0 ? Math.round((volume / before - 1) * 100) : null;
   // Un récord por ejercicio: el primero de la lista es el más importante.
@@ -97,6 +101,20 @@ export function Summary({ id }: { id: string }) {
           </div>
         </div>
       </div>
+
+      {!coach.hidden && (
+        <section className="coach-card" aria-label={`Comentario de ${coach.name}`}>
+          <CoachFigure pose={review.pose} />
+          <CoachBubble>
+            <h2>{review.title}</h2>
+            {review.points.map((p) => (
+              <p className="small" key={p}>
+                {p}
+              </p>
+            ))}
+          </CoachBubble>
+        </section>
+      )}
 
       {previous && change !== null && (
         <div className="card row">

@@ -31,6 +31,10 @@ export function hasValues(s: SetValues): boolean {
  * `before` limita la búsqueda a entrenos anteriores a esa fecha ISO.
  */
 export function lastPerformance(workouts: Workout[], exerciseId: string, before?: string): WorkoutSet[] {
+  return lastSession(workouts, exerciseId, before)?.sets ?? [];
+}
+
+function lastSession(workouts: Workout[], exerciseId: string, before?: string): { date: string; sets: WorkoutSet[] } | undefined {
   let best: Workout | undefined;
   for (const w of workouts) {
     if (w.status !== 'done') continue;
@@ -38,8 +42,11 @@ export function lastPerformance(workouts: Workout[], exerciseId: string, before?
     if (best && w.startedAt <= best.startedAt) continue;
     if (w.exercises.some((e) => e.exerciseId === exerciseId && e.sets.some((s) => s.done))) best = w;
   }
-  if (!best) return [];
-  return best.exercises.filter((e) => e.exerciseId === exerciseId).flatMap((e) => e.sets.filter((s) => s.done));
+  if (!best) return undefined;
+  return {
+    date: best.startedAt,
+    sets: best.exercises.filter((e) => e.exerciseId === exerciseId).flatMap((e) => e.sets.filter((s) => s.done)),
+  };
 }
 
 /**
@@ -52,7 +59,12 @@ export function lastPerformance(workouts: Workout[], exerciseId: string, before?
 export function buildSets(
   planned: PlannedSet[],
   previous: WorkoutSet[],
-  progress?: { type: ExerciseType; progression: Progression | null | undefined },
+  progress?: {
+    type: ExerciseType;
+    progression: Progression | null | undefined;
+    /** Punto de partida que sustituye a lo de la última vez en las series de trabajo. */
+    start?: SetValues;
+  },
 ): WorkoutSet[] {
   const isWarmup = (s: PlannedSet) => s.type === 'warmup';
   const queues = { warmup: previous.filter(isWarmup), work: previous.filter((s) => !isWarmup(s)) };
@@ -68,7 +80,7 @@ export function buildSets(
           ? suggestNext(pickValues(prev), progress.progression, progress.type)
           : pickValues(prev)
         : undefined;
-    const hint = fromPrev ?? pickValues(plan);
+    const hint = progress?.start && !isWarmup(plan) ? pickValues(progress.start) : (fromPrev ?? pickValues(plan));
     if (hasValues(hint)) set.hint = hint;
     return set;
   });
@@ -81,13 +93,16 @@ export function buildExercise(
   /** Tipo del ejercicio y si se aplica la progresión automática. Sin esto no hay progresión. */
   opts?: { type: ExerciseType; auto: boolean },
 ): WorkoutExercise {
-  const previous = lastPerformance(history, slot.exerciseId);
+  const last = lastSession(history, slot.exerciseId);
+  const previous = last?.sets ?? [];
   let progression: Progression | null | undefined = slot.progression;
   if (opts && progression === undefined && opts.auto) progression = defaultProgression(opts.type, planned, previous);
+  const from = progression?.start;
+  const start = from && (!last || last.date < from.at) ? from : undefined;
   const ex: WorkoutExercise = {
     exerciseId: slot.exerciseId,
     restSeconds: slot.restSeconds,
-    sets: buildSets(planned, previous, opts ? { type: opts.type, progression } : undefined),
+    sets: buildSets(planned, previous, opts ? { type: opts.type, progression, start } : undefined),
   };
   if (progression !== undefined) ex.progression = progression;
   if (slot.notes) ex.notes = slot.notes;

@@ -121,6 +121,13 @@ Títulos y cifras usan [Barlow Condensed](https://www.npmjs.com/package/@fontsou
 
 `src/data/catalog.json` es una lista de máquinas y ejercicios habituales de gimnasio (poleas, multipower, máquinas de discos, cardio) con nombre, grupo muscular, tipo y foto. Aparecen al añadir un ejercicio, debajo de los que ya tienes, y pasan a tu biblioteca la primera vez que eliges uno. Para ampliar el catálogo, añade una entrada con un `id` nuevo; si lleva `image`, vuelve a ejecutar el script de las fotos.
 
+### Entrenador y programas
+
+- `src/domain/coach.ts`: los consejos. Son reglas sobre los datos del móvil (sin red ni inteligencia artificial); cada una dice en qué números se basa y si la cifra sale de la OMS, del ACSM o es criterio propio.
+- `src/domain/program.ts`: el creador de programas. Reparte la semana y rellena cada día por patrones de movimiento.
+- `src/data/movements.ts`: qué patrón, material y grupos tiene cada ejercicio, por carpeta de fotos. Un ejercicio nuevo del catálogo debe aparecer aquí para poder proponerse (hay una prueba que lo comprueba).
+- `public/coach/`: las seis poses del personaje, un diseño original generado con Higgsfield.
+
 ### Importar desde Hevy
 
 `scripts/hevy-to-mfh.mjs` convierte un volcado de la API de Hevy (rutinas, entrenos y plantillas de ejercicio en JSON) a un archivo de copia de MFH:

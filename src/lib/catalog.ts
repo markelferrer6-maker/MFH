@@ -1,4 +1,5 @@
 import data from '../data/catalog.json';
+import exerciseImages from '../data/exerciseImages.json';
 import type { Exercise, ExerciseType } from '../db/schema';
 
 /**
@@ -14,6 +15,8 @@ export interface CatalogEntry {
   image?: string;
   /** La foto muestra el mismo movimiento con otro material. */
   approx?: boolean;
+  /** Ejercicio básico, que también existe en Hevy: se oculta si ya se importó de allí con otro nombre. */
+  basic?: boolean;
 }
 
 export const CATALOG = data as CatalogEntry[];
@@ -30,7 +33,9 @@ const fold = (s: string): string =>
 export function catalogNotInLibrary(library: Exercise[]): CatalogEntry[] {
   const ids = new Set(library.map((e) => e.catalogId).filter(Boolean));
   const names = new Set(library.map((e) => fold(e.name)));
-  return CATALOG.filter((c) => !ids.has(c.id) && !names.has(fold(c.name)));
+  const hevy = exerciseImages as Record<string, { id: string }>;
+  const fromHevy = new Set(library.map((e) => (e.hevyTemplateId ? hevy[e.hevyTemplateId]?.id : undefined)));
+  return CATALOG.filter((c) => !ids.has(c.id) && !names.has(fold(c.name)) && !(c.basic && fromHevy.has(c.image)));
 }
 
 export function exerciseFromCatalog(entry: CatalogEntry, id: string): Exercise {
