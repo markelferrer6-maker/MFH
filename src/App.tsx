@@ -5,6 +5,7 @@ import { Body } from './features/Body';
 import { CoachScreen } from './features/CoachScreen';
 import { Home } from './features/Home';
 import { History, WorkoutDetail } from './features/History';
+import { PlaceEditor, PlacesScreen } from './features/Places';
 import { ProgramBuilder } from './features/ProgramBuilder';
 import { ExerciseDetail, Progress } from './features/Progress';
 import { RoutineEditor } from './features/RoutineEditor';
@@ -45,6 +46,7 @@ export function App() {
   else if (section === 'plan') screen = <WeekPlanScreen />;
   else if (section === 'coach') screen = <CoachScreen />;
   else if (section === 'program') screen = <ProgramBuilder />;
+  else if (section === 'places') screen = id ? <PlaceEditor key={id} id={id} /> : <PlacesScreen />;
   else if (section === 'body') screen = <Body />;
   else if (section === 'activity' && id) screen = <ActivityDetail key={id} id={id} />;
   else {

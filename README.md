@@ -126,6 +126,7 @@ Títulos y cifras usan [Barlow Condensed](https://www.npmjs.com/package/@fontsou
 - `src/domain/coach.ts`: los consejos. Son reglas sobre los datos del móvil (sin red ni inteligencia artificial); cada una dice en qué números se basa y si la cifra sale de la OMS, del ACSM o es criterio propio.
 - `src/domain/program.ts`: el creador de programas. Reparte la semana y rellena cada día por patrones de movimiento.
 - `src/data/movements.ts`: qué patrón, material y grupos tiene cada ejercicio, por carpeta de fotos. Un ejercicio nuevo del catálogo debe aparecer aquí para poder proponerse (hay una prueba que lo comprueba).
+- `src/data/equipment.ts`: qué equipo necesita cada ejercicio, también por carpeta de fotos. Con él se filtran las listas y el creador según el sitio donde se entrena (`src/domain/places.ts`, pantalla `#/places`). Un ejercicio nuevo del catálogo también debe aparecer aquí.
 - `public/coach/`: las seis poses del personaje, un diseño original generado con Higgsfield.
 
 ### Importar desde Hevy

@@ -9,14 +9,18 @@ import {
   AVOIDABLE,
   buildProgram,
   candidates,
+  CARDIO_MIN_MINUTES,
   DAY_OPTIONS,
   estimateMinutes,
   GOALS,
+  isDemanding,
   MINUTE_OPTIONS,
   splitName,
   otherGear,
+  rank,
   swapItem,
   toRoutines,
+  wantsCardio,
   weeklyDays,
   WEEKDAYS,
   type Goal,
@@ -34,6 +38,8 @@ import { Icon } from '../ui/Icon';
 import { Page } from '../ui/layout';
 import { toast } from '../ui/toast';
 import { patchCoach } from './coachActions';
+import { createPlace, setCurrentPlace, usePlaces } from './placeActions';
+import { equipmentLabel } from './Places';
 
 const FOCUS: Group[] = ['Pecho', 'Espalda', 'Hombros', 'Cuádriceps', 'Isquios y glúteos', 'Brazos', 'Abdominales'];
 const GEAR: Record<ProgramInput['gear'], string> = { both: 'De todo', machine: 'Máquinas y poleas', free: 'Peso libre' };
@@ -94,11 +100,14 @@ export function ProgramBuilder() {
   const history = useDoneWorkouts();
   const settings = useSettings();
   const coach = coachSettings(settings);
+  const places = usePlaces();
+  const { place } = places;
+  const equipment = place?.equipment;
   const [edits, setEdits] = useState<Partial<ProgramInput>>({});
   const [program, setProgram] = useState<ProgramDay[] | null>(null);
   const [saved, setSaved] = useState<Routine[] | null>(null);
   const saving = useRef(false);
-  const list = useMemo(() => candidates(library ?? [], history ?? []), [library, history]);
+  const list = useMemo(() => candidates(library ?? [], history ?? [], equipment), [library, history, equipment]);
 
   if (!library || !routines || !history) return <Page title="Crear programa" back="/">{null}</Page>;
 
@@ -111,17 +120,29 @@ export function ProgramBuilder() {
     ...settings.program,
     goal: coach.goal,
     ...edits,
+    ...(equipment ? { equipment } : {}),
   };
+  const cardio = rank(list, 'cardio', 'both')[0];
+  const demanding = new Set(list.filter(isDemanding).map((c) => c.exercise.id));
   const set = (patch: Partial<ProgramInput>) => setEdits({ ...edits, ...patch });
   const top = () => window.scrollTo(0, 0);
 
+  /** Las respuestas se recuerdan para la próxima vez. */
+  const remember = async () => {
+    const { goal, equipment: _e, ...rest } = input;
+    await setSetting('program', rest);
+    if (goal !== coach.goal) await patchCoach({ goal });
+  };
   const create = async () => {
     setProgram(buildProgram(input, library, history));
     top();
-    // Se recuerda para la próxima vez.
-    const { goal, ...rest } = input;
-    await setSetting('program', rest);
-    if (goal !== coach.goal) await patchCoach({ goal });
+    await remember();
+  };
+  const editPlace = async (id: string | undefined) => {
+    if (!id) return;
+    // Al volver se sigue con las mismas respuestas.
+    await remember();
+    navigate(`/places/${id}`);
   };
 
   const removeItem = (d: number, k: number) =>
@@ -148,7 +169,7 @@ export function ProgramBuilder() {
               <span className="grow">
                 <span className="title">{c.exercise.name}</span>
                 <span className="small muted" style={{ display: 'block' }}>
-                  {c.sessions > 0 ? `Lo has hecho ${c.sessions} ${c.sessions === 1 ? 'vez' : 'veces'}` : c.movement.hard ? 'Exige técnica o fuerza previa' : c.exercise.muscle}
+                  {c.sessions > 0 ? `Lo has hecho ${c.sessions} ${c.sessions === 1 ? 'vez' : 'veces'}` : isDemanding(c) ? 'Exige técnica o fuerza previa' : c.exercise.muscle}
                 </span>
               </span>
             </button>
@@ -167,6 +188,7 @@ export function ProgramBuilder() {
         order: Math.max(-1, ...routines.map((r) => r.order)) + 1,
         history,
         takenNames: routines.map((r) => r.name),
+        place: place?.name,
       });
       await db.transaction('rw', db.exercises, db.routines, async () => {
         await db.exercises.bulkAdd(result.exercises);
@@ -231,7 +253,8 @@ export function ProgramBuilder() {
               <b>{splitName(input.days)}</b>, {input.days} días.{' '}
               {short.length === 0
                 ? 'Cada grupo grande se trabaja al menos dos veces por semana.'
-                : `Ojo, así se trabaja menos de dos veces por semana: ${short.join(', ')}.`}{' '}
+                : `Ojo, ${place ? `con lo que hay en ${place.name}` : 'así'} se trabaja menos de dos veces por semana: ${short.join(', ')}.`}{' '}
+              {place && `Todo se puede hacer en ${place.name}. `}
               Cambia o quita lo que quieras antes de guardar.
             </p>
           </CoachBubble>
@@ -251,6 +274,7 @@ export function ProgramBuilder() {
                   <span className="small muted">
                     {dose(item)}
                     {item.restSeconds > 0 && ` · pausa ${clock(item.restSeconds)}`}
+                    {demanding.has(item.exercise.id) && <span className="demanding">Exige técnica o fuerza previa</span>}
                   </span>
                 </span>
                 <button className="icon-btn" onClick={() => swap(d, k)} aria-label={`Cambiar ${item.exercise.name}`}>
@@ -263,7 +287,7 @@ export function ProgramBuilder() {
             ))}
           </section>
         ))}
-        {otherGear(program, input.gear) && (
+        {!place && otherGear(program, input.gear) && (
           <p className="small muted">
             Para algunos movimientos no tengo nada con el material que has elegido: ahí he puesto lo más parecido.
           </p>
@@ -296,12 +320,53 @@ export function ProgramBuilder() {
       />
       <Options label="Días por semana" hint={splitName(input.days)} options={DAY_OPTIONS.map((d) => ({ id: d as number, label: String(d) }))} selected={[input.days]} onPick={(days) => set({ days })} />
       <Options label="Minutos por sesión" options={MINUTE_OPTIONS.map((m) => ({ id: m as number, label: String(m) }))} selected={[input.minutes]} onPick={(minutes) => set({ minutes })} />
-      <Options<ProgramInput['gear']>
-        label="Material"
-        options={(Object.keys(GEAR) as ProgramInput['gear'][]).map((id) => ({ id, label: GEAR[id] }))}
-        selected={[input.gear]}
-        onPick={(gear) => set({ gear })}
-      />
+      <div className="card stack">
+        <div>
+          <h2>¿Dónde entrenas?</h2>
+          <p className="small muted">
+            {place ? `Solo usaré lo que hay en ${place.name}: ${equipmentLabel(place)}.` : 'Si tienes poco equipo, crea un sitio y marca lo que hay.'}
+          </p>
+        </div>
+        <div className="chips" role="group" aria-label="¿Dónde entrenas?">
+          <button className={`chip pick${place ? '' : ' on'}`} aria-pressed={!place} onClick={() => void setCurrentPlace(null)}>
+            Gimnasio completo
+          </button>
+          {places.list.map((p) => (
+            <button key={p.id} className={`chip pick${p === place ? ' on' : ''}`} aria-pressed={p === place} onClick={() => void setCurrentPlace(p.id)}>
+              {p.name}
+            </button>
+          ))}
+          <button className="chip pick" onClick={async () => editPlace(await createPlace())}>
+            <Icon name="plus" size={16} /> Nuevo sitio
+          </button>
+        </div>
+        {place && (
+          <button className="btn soft block" onClick={() => void editPlace(place.id)}>
+            <Icon name="edit" size={18} /> Cambiar el equipo de {place.name}
+          </button>
+        )}
+      </div>
+      {!place && (
+        <Options<ProgramInput['gear']>
+          label="Material"
+          options={(Object.keys(GEAR) as ProgramInput['gear'][]).map((id) => ({ id, label: GEAR[id] }))}
+          selected={[input.gear]}
+          onPick={(gear) => set({ gear })}
+        />
+      )}
+      {cardio && (
+        <Options<string>
+          label="¿Acabar con cardio?"
+          hint={input.minutes < CARDIO_MIN_MINUTES ? `Con ${input.minutes} minutos no cabe.` : `Unos 10 minutos: ${cardio.exercise.name}.`}
+          options={[
+            { id: 'yes', label: 'Sí' },
+            { id: 'no', label: 'No' },
+          ]}
+          selected={[wantsCardio(input) ? 'yes' : 'no']}
+          disabled={() => input.minutes < CARDIO_MIN_MINUTES}
+          onPick={(x) => set({ cardio: x === 'yes' })}
+        />
+      )}
       <Options<Group>
         label="¿Algo que priorizar?"
         hint="Opcional, hasta dos: tendrán más series si caben en tu tiempo."

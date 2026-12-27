@@ -198,6 +198,81 @@ try {
   assert((await planOf()) === null, 'y se puede deshacer');
   await shot('inicio-rutinas', true);
 
+  console.log('Sitios y equipo');
+  const dialog = page.getByRole('dialog');
+  const placesOf = async () => (await read('settings')).find((s) => s.key === 'places')?.value ?? null;
+  const newPlace = async (name) => {
+    await button('Nuevo sitio').click();
+    await dialog.getByRole('textbox').fill(name);
+    await dialog.getByRole('button', { name: 'Crear' }).click();
+    await page.getByRole('heading', { name, exact: true }).waitFor();
+  };
+  await button('Créame un programa').click();
+  await newPlace('Gimnasio');
+  await button('Marcar todo lo que he usado').click();
+  await page.waitForFunction(() => document.querySelectorAll('[aria-label="Lo que ya has usado"] [aria-pressed=false]').length === 0);
+  assert((await page.getByRole('group', { name: 'Lo que ya has usado' }).getByRole('button').count()) === 5, 'saca del historial el equipo usado: barra, banco, soportes, polea de remo y mancuernas');
+  await shot('sitio-usado');
+  await button('Listo').click();
+  await page.getByRole('heading', { name: '¿Dónde entrenas?' }).waitFor();
+  assert(await page.getByRole('group', { name: 'Días por semana' }).getByRole('button', { name: '4' }).getAttribute('aria-pressed') === 'true', 'al volver recuerda las respuestas');
+  await newPlace('Local');
+  for (const x of ['Barra y discos', 'Banco', 'Barra de dominadas', 'Saco de boxeo', 'Polea regulable o suelta']) await page.getByRole('button', { name: new RegExp(`^${x}\\s*\\d*$`) }).click();
+  await page.getByText('Sin soportes no te propongo').waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('.chip.pick[aria-pressed=true]').length === 5);
+  assert((await placesOf()).list.at(-1).equipment.length === 5, 'guarda el equipo con cada toque');
+  await shot('sitio-local', true);
+  await button('Listo').click();
+  await page.getByText(/^Solo usaré lo que hay en Local/).waitFor();
+  await pick('¿Algo que evitar?', 'Peso muerto y similares');
+  await pick('¿Acabar con cardio?', 'Sí');
+  await shot('preguntas-local', true);
+  await button('Crear programa').click();
+  await page.getByText('Todo se puede hacer en Local').waitFor();
+  const proposed = await page.locator('.program-item .title').allTextContents();
+  assert(!proposed.some((t) => /Mancuerna|Máquina|Prensa|Press de Banca|Remo en Polea/.test(t)), `solo propone lo que hay: ${[...new Set(proposed)].join(', ')}`);
+  assert(proposed.filter((t) => t === 'Saco de Boxeo').length === 4, 'acaba cada día con el saco');
+  await shot('programa-local', true);
+  await items.nth(1).getByRole('button', { name: /^Cambiar/ }).click();
+  const options = await dialog.locator('.list-item .title').allTextContents();
+  assert(options.length > 0 && !options.some((t) => /Mancuerna|Máquina/.test(t)), 'las alternativas también son de ese sitio');
+  await dialog.locator('.list-item').first().click();
+  await button('Guardar 4 rutinas').click();
+  await page.getByText('4 rutinas nuevas').waitFor();
+  await button('Ahora no').click();
+  assert((await read('routines')).filter((r) => r.name.endsWith('· Local')).length === 4, 'las rutinas llevan el nombre del sitio');
+
+  await button('Nueva rutina').click();
+  await button('Añadir ejercicio').click();
+  await button('Solo lo de Local').waitFor();
+  const listed = async () => dialog.locator('.list-item .title').allTextContents();
+  const few = await listed();
+  assert(!few.includes('Curl con Mancuernas') && few.includes('Curl de Bíceps (Barra)'), 'al montar una rutina a mano sale solo lo del sitio');
+  await shot('filtro-local');
+  await button('Solo lo de Local').click();
+  assert((await listed()).includes('Curl con Mancuernas') && (await listed()).length > few.length, 'y se puede ver todo');
+  await button('Cambiar').click();
+  await button('Gimnasio').click();
+  await button('Solo lo de Gimnasio').waitFor();
+  assert((await listed()).includes('Curl con Mancuernas') && !(await listed()).includes('Saco de Boxeo'), 'se cambia de sitio sin salir de la lista');
+  await dialog.locator('.list-item', { hasText: 'Curl con Mancuernas' }).click();
+  await button('Volver').click();
+  await button('Salir sin guardar').click();
+  await page.getByRole('heading', { name: 'Rutinas' }).waitFor();
+
+  await page.goto(`${APP_URL}#/places`);
+  await button('Editar Local').click();
+  await button('Borrar sitio').click();
+  await page.getByText('Local borrado').waitFor();
+  assert((await placesOf()).list.length === 1, 'borra un sitio');
+  await button('Deshacer').click();
+  await button('Editar Local').waitFor();
+  assert((await placesOf()).list.length === 2, 'y se puede deshacer');
+  await page.getByRole('button', { name: /^Local/ }).click();
+  await page.waitForFunction(() => document.querySelector('.place-pick[aria-pressed=true]')?.textContent.startsWith('Local'));
+  await shot('sitios');
+  await page.goto(`${APP_URL}#/`);
+
   console.log('Entrenar');
   await button('Empezar TORSO').click();
   await page.locator('section.guided').waitFor();
@@ -212,6 +287,13 @@ try {
   await shot('entreno');
   await button('Serie hecha').click();
   await page.waitForFunction(() => document.querySelector('.workout-progress')?.getAttribute('aria-label')?.startsWith('2 '));
+  await button('Ver la lista completa').click();
+  await page.getByRole('button', { name: 'Opciones de Curl con Mancuernas' }).click();
+  await button('Sustituir por otro ejercicio').click();
+  await button('Solo lo de Local').waitFor();
+  const swaps = await listed();
+  assert(swaps.length > 0 && !swaps.some((t) => /Mancuerna|Máquina/.test(t)), `a mitad del entreno, los cambios son de ese sitio: ${swaps.join(', ')}`);
+  await dialog.getByRole('button', { name: 'Cerrar' }).click();
   await button('Terminar').click();
   await page.getByRole('dialog').getByRole('button', { name: 'Terminar', exact: true }).click();
   const keep = button('Dejarla como estaba');
@@ -248,11 +330,12 @@ try {
 
   // Nada se sale por los lados en un móvil estrecho.
   await page.setViewportSize({ width: 320, height: 640 });
-  for (const route of ['coach', 'program']) {
+  const placeId = (await placesOf()).list[0].id;
+  for (const route of ['coach', 'program', 'places', `places/${placeId}`]) {
     await page.goto(`${APP_URL}#/${route}`);
-    await page.locator('.coach-stage').waitFor();
+    await page.locator(route.startsWith('places') ? '.place-pick, .place-count' : '.coach-stage').first().waitFor();
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `«${route}» cabe en 320 px`);
-    await shot(`estrecho-${route}`);
+    await shot(`estrecho-${route.split('/').length > 1 ? 'sitio' : route}`);
   }
   const real = errors.filter((e) => !/ERR_INTERNET_DISCONNECTED/.test(e));
   assert(real.length === 0, `sin errores en la consola ${real.join(' | ')}`);

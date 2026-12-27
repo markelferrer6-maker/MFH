@@ -74,7 +74,9 @@ export interface Settings {
   /** Consejos descartados y cuándo. */
   coachDismissed?: Record<string, string>;
   /** Últimas respuestas al crear un programa. */
-  program?: Omit<ProgramInput, 'goal'>;
+  program?: Omit<ProgramInput, 'goal' | 'equipment'>;
+  /** Sitios donde se entrena y su equipo. Se lee con normalizePlaces. */
+  places?: unknown;
 }
 
 export const DEFAULT_SETTINGS: Settings = {

@@ -559,5 +559,261 @@
     "type": "distance_duration",
     "image": "Running_Treadmill",
     "basic": true
+  },
+  {
+    "id": "remo-inclinado-barra",
+    "name": "Remo Inclinado (Barra)",
+    "muscle": "Espalda alta",
+    "type": "weight_reps",
+    "image": "Bent_Over_Barbell_Row",
+    "basic": true
+  },
+  {
+    "id": "remo-t-barra",
+    "name": "Remo en T (Barra Apoyada en el Suelo)",
+    "muscle": "Espalda alta",
+    "type": "weight_reps",
+    "image": "Bent_Over_Two-Arm_Long_Bar_Row"
+  },
+  {
+    "id": "remo-invertido",
+    "name": "Remo Invertido",
+    "muscle": "Espalda alta",
+    "type": "reps",
+    "image": "Inverted_Row"
+  },
+  {
+    "id": "dominada-supina",
+    "name": "Dominada Supina",
+    "muscle": "Dorsales",
+    "type": "reps",
+    "image": "Chin-Up"
+  },
+  {
+    "id": "peso-muerto",
+    "name": "Peso Muerto (Barra)",
+    "muscle": "Isquios",
+    "type": "weight_reps",
+    "image": "Barbell_Deadlift",
+    "basic": true
+  },
+  {
+    "id": "pull-through",
+    "name": "Pull-Through (Polea)",
+    "muscle": "Glúteos",
+    "type": "weight_reps",
+    "image": "Pull_Through"
+  },
+  {
+    "id": "puente-gluteo",
+    "name": "Puente de Glúteo",
+    "muscle": "Glúteos",
+    "type": "reps",
+    "image": "Butt_Lift_Bridge",
+    "basic": true
+  },
+  {
+    "id": "zancadas-barra",
+    "name": "Zancadas (Barra)",
+    "muscle": "Cuádriceps",
+    "type": "weight_reps",
+    "image": "Barbell_Lunge"
+  },
+  {
+    "id": "sentadilla-sin-peso",
+    "name": "Sentadilla sin Peso",
+    "muscle": "Cuádriceps",
+    "type": "reps",
+    "image": "Bodyweight_Squat"
+  },
+  {
+    "id": "zancadas-sin-peso",
+    "name": "Zancadas sin Peso",
+    "muscle": "Cuádriceps",
+    "type": "reps",
+    "image": "Bodyweight_Walking_Lunge"
+  },
+  {
+    "id": "gemelos-barra",
+    "name": "Elevación de Gemelos de Pie (Barra)",
+    "muscle": "Gemelos",
+    "type": "weight_reps",
+    "image": "Standing_Barbell_Calf_Raise"
+  },
+  {
+    "id": "flexiones-inclinadas",
+    "name": "Flexiones con Manos en el Banco",
+    "muscle": "Pecho",
+    "type": "reps",
+    "image": "Incline_Push-Up"
+  },
+  {
+    "id": "flexiones-declinadas",
+    "name": "Flexiones con Pies en el Banco",
+    "muscle": "Pecho",
+    "type": "reps",
+    "image": "Push-Ups_With_Feet_Elevated"
+  },
+  {
+    "id": "press-pecho-polea",
+    "name": "Press de Pecho de Pie (Polea)",
+    "muscle": "Pecho",
+    "type": "weight_reps",
+    "image": "Standing_Cable_Chest_Press"
+  },
+  {
+    "id": "elevacion-frontal-disco",
+    "name": "Elevación Frontal con Disco",
+    "muscle": "Hombros",
+    "type": "weight_reps",
+    "image": "Front_Plate_Raise"
+  },
+  {
+    "id": "remo-deltoides-barra",
+    "name": "Remo para Deltoides Posterior (Barra)",
+    "muscle": "Hombros",
+    "type": "weight_reps",
+    "image": "Barbell_Rear_Delt_Row"
+  },
+  {
+    "id": "pajaros-polea",
+    "name": "Pájaros (Polea)",
+    "muscle": "Hombros",
+    "type": "weight_reps",
+    "image": "Cable_Rear_Delt_Fly"
+  },
+  {
+    "id": "curl-barra",
+    "name": "Curl de Bíceps (Barra)",
+    "muscle": "Bíceps",
+    "type": "weight_reps",
+    "image": "Barbell_Curl"
+  },
+  {
+    "id": "curl-barra-z",
+    "name": "Curl de Bíceps (Barra Z)",
+    "muscle": "Bíceps",
+    "type": "weight_reps",
+    "image": "EZ-Bar_Curl",
+    "basic": true
+  },
+  {
+    "id": "press-cerrado",
+    "name": "Press de Banca con Agarre Cerrado (Barra)",
+    "muscle": "Tríceps",
+    "type": "weight_reps",
+    "image": "Close-Grip_Barbell_Bench_Press"
+  },
+  {
+    "id": "triceps-frances-barra",
+    "name": "Press Francés (Barra)",
+    "muscle": "Tríceps",
+    "type": "weight_reps",
+    "image": "Lying_Triceps_Press"
+  },
+  {
+    "id": "fondos-banco",
+    "name": "Fondos en Banco",
+    "muscle": "Tríceps",
+    "type": "reps",
+    "image": "Bench_Dips"
+  },
+  {
+    "id": "flexiones-cerradas",
+    "name": "Flexiones con Manos Juntas",
+    "muscle": "Tríceps",
+    "type": "reps",
+    "image": "Push-Ups_-_Close_Triceps_Position"
+  },
+  {
+    "id": "encogimiento-barra",
+    "name": "Encogimiento de Hombros (Barra)",
+    "muscle": "Trapecios",
+    "type": "weight_reps",
+    "image": "Barbell_Shrug"
+  },
+  {
+    "id": "elevacion-piernas-colgado",
+    "name": "Elevación de Piernas Colgado",
+    "muscle": "Abdominales",
+    "type": "reps",
+    "image": "Hanging_Leg_Raise",
+    "basic": true
+  },
+  {
+    "id": "elevacion-piernas-banco",
+    "name": "Elevación de Piernas en Banco",
+    "muscle": "Abdominales",
+    "type": "reps",
+    "image": "Flat_Bench_Lying_Leg_Raise"
+  },
+  {
+    "id": "crunch-inverso",
+    "name": "Crunch Inverso",
+    "muscle": "Abdominales",
+    "type": "reps",
+    "image": "Reverse_Crunch"
+  },
+  {
+    "id": "giro-ruso",
+    "name": "Giro Ruso",
+    "muscle": "Abdominales",
+    "type": "reps",
+    "image": "Russian_Twist"
+  },
+  {
+    "id": "press-pallof",
+    "name": "Press Pallof (Polea)",
+    "muscle": "Abdominales",
+    "type": "weight_reps",
+    "image": "Pallof_Press"
+  },
+  {
+    "id": "superman",
+    "name": "Superman",
+    "muscle": "Lumbares",
+    "type": "reps",
+    "image": "Superman",
+    "basic": true
+  },
+  {
+    "id": "saco-boxeo",
+    "name": "Saco de Boxeo",
+    "muscle": "Cardio",
+    "type": "duration",
+    "image": "Heavy_Bag_Thrust",
+    "approx": true
+  },
+  {
+    "id": "remo-maquina",
+    "name": "Remo (Máquina)",
+    "muscle": "Espalda alta",
+    "type": "weight_reps",
+    "image": "Leverage_Iso_Row",
+    "basic": true
+  },
+  {
+    "id": "remo-t-maquina",
+    "name": "Remo en T con Apoyo (Máquina)",
+    "muscle": "Espalda alta",
+    "type": "weight_reps",
+    "image": "Lying_T-Bar_Row",
+    "basic": true
+  },
+  {
+    "id": "fondos-maquina",
+    "name": "Fondos (Máquina)",
+    "muscle": "Tríceps",
+    "type": "weight_reps",
+    "image": "Dip_Machine",
+    "basic": true
+  },
+  {
+    "id": "curl-femoral-de-pie",
+    "name": "Curl Femoral de Pie (Máquina)",
+    "muscle": "Isquios",
+    "type": "weight_reps",
+    "image": "Standing_Leg_Curl",
+    "basic": true
   }
 ]

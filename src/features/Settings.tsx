@@ -14,6 +14,7 @@ import { actionSheet, confirmDialog, promptDialog } from '../ui/dialogs';
 import { Icon } from '../ui/Icon';
 import { Page } from '../ui/layout';
 import { exportCsv, exportToFile } from './actions';
+import { usePlaces } from './placeActions';
 import { patchCoach } from './coachActions';
 import { SpotifySettings } from './SpotifySettings';
 
@@ -22,6 +23,7 @@ declare const __BUILD_DATE__: string;
 type Notice = { ok: boolean; text: string };
 
 export function Settings() {
+  const { place } = usePlaces();
   const settings = useSettings();
   const coach = coachSettings(settings);
   const counts = useLiveQuery(
@@ -280,6 +282,21 @@ export function Settings() {
           <button className="chip" onClick={restMenu}>
             <Icon name="timer" size={16} />
             {settings.defaultRest > 0 ? clock(settings.defaultRest) : 'Sin descanso'}
+          </button>
+        </div>
+      </div>
+
+      <h2 className="section-title">Mis sitios</h2>
+      <div className="card group">
+        <div className="switch-row">
+          <span className="grow">
+            {place ? `Ahora: ${place.name}` : 'Gimnasio completo'}
+            <span className="small muted" style={{ display: 'block' }}>
+              El equipo que tienes en cada sitio donde entrenas.
+            </span>
+          </span>
+          <button className="chip" onClick={() => navigate('/places')}>
+            <Icon name="pin" size={16} /> Abrir sitios
           </button>
         </div>
       </div>

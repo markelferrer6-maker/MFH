@@ -153,6 +153,7 @@ export function Progress() {
           exercises={exercises}
           usage={new Map(rows.map((r) => [r.exercise.id, r.count]))}
           title="Añadir ejercicio o máquina"
+          anywhere
           onPick={(id) => {
             setCreating(false);
             navigate(`/exercise/${id}`);

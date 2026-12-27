@@ -1,6 +1,9 @@
 import { useMemo, useState } from 'react';
 import { db } from '../db/db';
 import { MUSCLES, TYPE_LABELS, uid, type Exercise, type ExerciseType } from '../db/schema';
+import { fits } from '../data/equipment';
+import { pickPlace, usePlaces } from '../features/placeActions';
+import { navigate } from '../lib/router';
 import { catalogNotInLibrary, exerciseFromCatalog, type CatalogEntry } from '../lib/catalog';
 import { Sheet } from './dialogs';
 import { ExerciseThumbImage } from './ExerciseHelp';
@@ -68,6 +71,7 @@ export function ExercisePicker({
   usage,
   title,
   initialMuscle,
+  anywhere = false,
   onPick,
   onClose,
 }: {
@@ -77,12 +81,18 @@ export function ExercisePicker({
   title: string;
   /** Al sustituir un ejercicio se empieza por los del mismo músculo. */
   initialMuscle?: string;
+  /** Empieza mostrando todo, aunque haya un sitio elegido. */
+  anywhere?: boolean;
   onPick: (exerciseId: string) => void;
   onClose: () => void;
 }) {
   const [query, setQuery] = useState('');
   const [muscle, setMuscle] = useState<string | null>(initialMuscle ?? null);
   const [creating, setCreating] = useState(false);
+  const places = usePlaces();
+  const { place } = places;
+  const [onlyHere, setOnlyHere] = useState(!anywhere);
+  const here = useMemo(() => (place && onlyHere ? new Set(place.equipment) : undefined), [place, onlyHere]);
 
   const catalog = useMemo(() => catalogNotInLibrary(exercises), [exercises]);
   const muscles = useMemo(
@@ -92,13 +102,13 @@ export function ExercisePicker({
   const shown = useMemo(() => {
     const q = fold(query.trim());
     return exercises
-      .filter((e) => (!muscle || e.muscle === muscle) && (!q || fold(e.name).includes(q)))
+      .filter((e) => (!here || fits(e, here) !== false) && (!muscle || e.muscle === muscle) && (!q || fold(e.name).includes(q)))
       .sort((a, b) => (usage.get(b.id) ?? 0) - (usage.get(a.id) ?? 0) || a.name.localeCompare(b.name, 'es'));
-  }, [exercises, usage, query, muscle]);
+  }, [exercises, usage, query, muscle, here]);
   const shownCatalog = useMemo(() => {
     const q = fold(query.trim());
-    return catalog.filter((c) => (!muscle || c.muscle === muscle) && (!q || fold(c.name).includes(q)));
-  }, [catalog, query, muscle]);
+    return catalog.filter((c) => (!here || fits({ name: c.name, catalogId: c.id }, here)) && (!muscle || c.muscle === muscle) && (!q || fold(c.name).includes(q)));
+  }, [catalog, query, muscle, here]);
 
   const pickFromCatalog = async (entry: CatalogEntry) => {
     const id = uid();
@@ -134,6 +144,28 @@ export function ExercisePicker({
           aria-label="Buscar ejercicio"
         />
       </label>
+      <div className="row place-filter">
+        {place ? (
+          <>
+            <button className={`chip pick${onlyHere ? ' on' : ''}`} aria-pressed={onlyHere} onClick={() => setOnlyHere(!onlyHere)}>
+              {onlyHere && <Icon name="check" size={16} />} Solo lo de {place.name}
+            </button>
+            <button className="chip pick" onClick={async () => (await pickPlace(places)) && setOnlyHere(true)}>
+              <Icon name="pin" size={16} /> Cambiar
+            </button>
+          </>
+        ) : (
+          <button
+            className="chip pick"
+            onClick={async () => {
+              if (places.list.length === 0) navigate('/places');
+              else if (await pickPlace(places)) setOnlyHere(true);
+            }}
+          >
+            <Icon name="pin" size={16} /> Filtrar por lo que hay
+          </button>
+        )}
+      </div>
       <div className="chips scroll">
         <button className={`chip${muscle === null ? ' on' : ''}`} onClick={() => setMuscle(null)}>
           Todos
@@ -154,11 +186,23 @@ export function ExercisePicker({
                 <span className="title ellipsis" style={{ display: 'block' }}>
                   {e.name}
                 </span>
-                <span className="small muted">{e.muscle}</span>
+                <span className="small muted">
+                  {e.muscle}
+                  {here && fits(e, here) === undefined && ' · equipo sin indicar'}
+                </span>
               </span>
             </button>
           ))}
-          {shown.length === 0 && shownCatalog.length === 0 && <div className="empty">Ningún ejercicio coincide.</div>}
+          {shown.length === 0 && shownCatalog.length === 0 && (
+            <div className="empty">
+              {here ? `Nada que coincida con lo que hay en ${place!.name}.` : 'Ningún ejercicio coincide.'}
+              {here && (
+                <button className="btn sm" onClick={() => setOnlyHere(false)}>
+                  Ver todos
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
       {shownCatalog.length > 0 && (
