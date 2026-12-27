@@ -126,6 +126,13 @@ export function movementOf(e: Pick<Exercise, 'hevyTemplateId' | 'catalogId'>): M
   return movement && gear ? { ...movement, gear } : movement;
 }
 
+/**
+ * Ejercicios asistidos (dominadas o fondos con ayuda): los kilos son de ayuda, así que menos es
+ * mejor. Las reglas de peso no valen aquí.
+ */
+export const isAssisted = (e: Pick<Exercise, 'name' | 'hevyTemplateId' | 'catalogId'> | undefined): boolean =>
+  e !== undefined && (e.catalogId === 'dominada-asistida' || /asistid|assisted/i.test(e.name));
+
 /** Grupos que trabaja un ejercicio. De los creados a mano solo se conoce el músculo principal. */
 export function groupsOf(e: Exercise): Group[] {
   const movement = movementOf(e);

@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { folderOf, MAIN_GROUPS, movementOf, MOVEMENTS } from '../../src/data/movements';
+import { folderOf, MAIN_GROUPS, movementOf, MOVEMENTS, PATTERN_GROUPS, type Group } from '../../src/data/movements';
 import { validateBackup } from '../../src/db/backup';
 import type { Exercise, Workout } from '../../src/db/schema';
 import {
@@ -13,12 +13,16 @@ import {
   GOALS,
   MINUTE_OPTIONS,
   startingPoint,
+  swapItem,
   toRoutines,
+  WEEKDAYS,
   weeklyDays,
   withExercise,
   type Goal,
   type ProgramInput,
 } from '../../src/domain/program';
+import { coachTips } from '../../src/domain/coach';
+import { applyProgression } from '../../src/domain/progression';
 import { buildWorkoutFromRoutine } from '../../src/domain/workout';
 import { CATALOG, catalogNotInLibrary } from '../../src/lib/catalog';
 
@@ -126,6 +130,72 @@ describe('buildProgram', () => {
   });
 });
 
+describe('garantías con todo combinado', () => {
+  const avoids = Object.keys(AVOIDABLE) as (keyof typeof AVOIDABLE)[];
+  const subsets = Array.from({ length: 2 ** avoids.length }, (_, bits) => avoids.filter((_, i) => bits & (1 << i)));
+  const sets = (program: ReturnType<typeof buildProgram>, g: Group) => program.flatMap((d) => d.items).filter((i) => PATTERN_GROUPS[i.pattern][0] === g).reduce((n, i) => n + i.sets, 0);
+
+  it('evite lo que evite, cada grupo grande sale dos días y cabe en el tiempo', () => {
+    for (const goal of GOAL_IDS) for (const days of DAY_OPTIONS) for (const minutes of [30, 45, 60]) for (const avoid of subsets) {
+      const program = buildProgram(input({ goal, days, minutes, avoid }), [], []);
+      const label = JSON.stringify({ goal, days, minutes, avoid });
+      const week = weeklyDays(program);
+      for (const g of MAIN_GROUPS) expect(week.get(g) ?? 0, `${label} ${g}`).toBeGreaterThanOrEqual(2);
+      for (const d of program) expect(estimateMinutes(d.items), label).toBeLessThanOrEqual(minutes + 1);
+    }
+  });
+  it('priorizar nunca quita, y casi siempre suma', () => {
+    let more = 0;
+    let total = 0;
+    for (const goal of GOAL_IDS) for (const days of DAY_OPTIONS) for (const minutes of MINUTE_OPTIONS) {
+      const plain = buildProgram(input({ goal, days, minutes }), [], []);
+      for (const g of [...MAIN_GROUPS, 'Brazos', 'Abdominales'] as Group[]) {
+        const program = buildProgram(input({ goal, days, minutes, focus: [g] }), [], []);
+        const label = JSON.stringify({ goal, days, minutes, g });
+        expect(sets(program, g), label).toBeGreaterThanOrEqual(sets(plain, g));
+        for (const m of MAIN_GROUPS) expect(weeklyDays(program).get(m) ?? 0, `${label} ${m}`).toBeGreaterThanOrEqual(2);
+        for (const d of program) expect(estimateMinutes(d.items), label).toBeLessThanOrEqual(minutes + 1);
+        total++;
+        if (sets(program, g) > sets(plain, g)) more++;
+      }
+    }
+    expect(more / total).toBeGreaterThan(0.9);
+  });
+  it('un ejercicio repetido lleva siempre las mismas repeticiones, también al cambiarlo a mano', () => {
+    const history = [session('remo', 60, 10)];
+    const library = [...lib, { id: 'remo', name: 'Remo', muscle: 'Espalda alta', type: 'weight_reps' as const, catalogId: 'remo-polea' }];
+    for (const days of DAY_OPTIONS) {
+      let program = buildProgram(input({ goal: 'strength', days, minutes: 60 }), library, history);
+      const row = candidates(library, history).find((c) => c.exercise.id === 'remo')!;
+      const d = program.findIndex((x) => x.items.some((i) => i.pattern === 'pullH' && i.exercise.id !== 'remo'));
+      if (d >= 0) program = swapItem(program, d, program[d].items.findIndex((i) => i.pattern === 'pullH'), row);
+      const ranges = new Set(program.flatMap((x) => x.items).filter((i) => i.exercise.id === 'remo').map((i) => `${i.repMin}-${i.repMax}`));
+      expect(ranges.size, `${days} días`).toBe(1);
+    }
+  });
+  it('siguiendo su propio programa al pie de la letra, el entrenador no lo critica', () => {
+    const now = new Date(2026, 11, 27, 20);
+    for (const goal of GOAL_IDS) for (const days of DAY_OPTIONS) for (const minutes of [45, 60, 75]) {
+      const program = buildProgram(input({ goal, days, minutes }), [], []);
+      const saved = toRoutines(program, { newId, order: 0, history: [], now: new Date(2026, 10, 1) });
+      const workouts: Workout[] = [];
+      for (let week = 0; week < 6; week++) {
+        WEEKDAYS[days].forEach((weekday, i) => {
+          const r = saved.routines[i];
+          workouts.push({
+            id: `${week}-${i}`, name: r.name, routineId: r.id, status: 'done',
+            startedAt: new Date(2026, 10, 16 + week * 7 + weekday, 18).toISOString(),
+            exercises: r.exercises.map((e) => ({ exerciseId: e.exerciseId, restSeconds: 60, progression: e.progression, sets: e.sets.map((s) => ({ ...s, done: true, weightKg: 40 + week * 2.5, reps: e.progression?.repMin ?? 10 + week })) })),
+          });
+        });
+      }
+      const tips = coachTips({ workouts, exercises: new Map(saved.exercises.map((e) => [e.id, e])), routines: saved.routines, activities: [], plan: null, today: { kind: 'none' }, goal, now });
+      const bad = tips.filter((t) => ['volume', 'frequency', 'days'].includes(t.id) || /^(heavy|stall)/.test(t.id));
+      expect(bad.map((t) => `${goal} ${days}d ${minutes}': ${t.title} ${t.why}`)).toEqual([]);
+    }
+  });
+});
+
 describe('guardar un programa', () => {
   const history = [session('banca', 100, 5)];
   const program = buildProgram(input(), lib, history);
@@ -155,5 +225,10 @@ describe('guardar un programa', () => {
     };
     expect(hint(history)).toEqual({ weightKg: 87.5, reps: 8 });
     expect(hint([...history, session('banca', 87.5, 9, 12)])).toEqual({ weightKg: 87.5, reps: 10 });
+    // Al tocar la progresión a mitad del entreno se conserva; una vez usada, ya no viaja.
+    const w = buildWorkoutFromRoutine(routine, history, new Date(), { exercises, auto: true }).exercises.find((e) => e.exerciseId === 'banca')!;
+    expect(applyProgression({ ...w, progression: { ...w.progression!, increment: 5 } }, 'weight_reps').sets[0].hint).toEqual({ weightKg: 87.5, reps: 8 });
+    const later = buildWorkoutFromRoutine(routine, [...history, session('banca', 87.5, 9, 12)], new Date(), { exercises, auto: true });
+    expect(later.exercises.find((e) => e.exerciseId === 'banca')!.progression).toEqual({ repMin: 8, repMax: 12, increment: 2.5 });
   });
 });

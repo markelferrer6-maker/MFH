@@ -118,7 +118,7 @@ try {
   await page.locator('.coach-tip').first().waitFor();
   seen.push(...(await page.locator('.coach-tip h2').allTextContents()));
   assert(seen.includes('Vas muy cargado en Curl con Mancuernas'), 'detecta el peso demasiado alto');
-  assert(seen.includes('Press de Banca (Barra) está estancado'), 'detecta el estancamiento');
+  assert(seen.includes('No avanzas en Press de Banca (Barra)'), 'detecta el estancamiento');
   assert(seen.some((t) => /isquios y glúteos/.test(t)), 'detecta que falta pierna');
   await shot('entrenador', true);
 
@@ -130,7 +130,7 @@ try {
   }
 
   console.log('Aplicar y descartar');
-  const stall = page.locator('.coach-tip', { hasText: 'Press de Banca (Barra) está estancado' });
+  const stall = page.locator('.coach-tip', { hasText: 'No avanzas en Press de Banca (Barra)' });
   await stall.getByRole('button', { name: 'Bajar a 70 kg' }).click();
   await page.getByText('La próxima vez, 70 kg × 8').waitFor();
   await stall.waitFor({ state: 'detached' });

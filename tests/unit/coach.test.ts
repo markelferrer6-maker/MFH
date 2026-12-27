@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Activity, Exercise, Progression, Routine, Workout, WorkoutExercise } from '../../src/db/schema';
-import { activeTips, answer, coachTips, exerciseIssues, groupLoads, liveLine, reviewWorkout, weekPace, type CoachInput } from '../../src/domain/coach';
+import { activeTips, answer, cardioMinutes, coachTips, exerciseIssues, groupLoads, liveLine, resetFor, reviewWorkout, weekPace, type CoachInput } from '../../src/domain/coach';
 import type { WeekPlan } from '../../src/domain/plan';
 
 /** Jueves. */
@@ -10,6 +10,7 @@ const EX: Exercise[] = [
   { id: 'espalda', name: 'Remo', muscle: 'Espalda alta', type: 'weight_reps', catalogId: 'remo-polea' },
   { id: 'pierna', name: 'Prensa', muscle: 'Cuádriceps', type: 'weight_reps', catalogId: 'prensa' },
   { id: 'femoral', name: 'Femoral', muscle: 'Isquios', type: 'weight_reps', catalogId: 'curl-femoral-sentado' },
+  { id: 'asistida', name: 'Dominada Asistida', muscle: 'Dorsales', type: 'weight_reps', catalogId: 'dominada-asistida' },
   { id: 'cinta', name: 'Cinta', muscle: 'Cardio', type: 'distance_duration', catalogId: 'cinta' },
 ];
 const exercises = new Map(EX.map((e) => [e.id, e]));
@@ -40,7 +41,7 @@ const steady = [0, 2, 4, 7, 9, 11, 14, 16, 18, 21, 23, 25, 28, 30, 32].map((d) =
 
 describe('coachTips', () => {
   it('sin entrenos saluda y ofrece crear un programa solo si no hay rutinas', () => {
-    expect(coachTips(base())[0]).toMatchObject({ id: 'welcome', actions: [] });
+    expect(coachTips(base())[0]).toMatchObject({ id: 'welcome', actions: [{ kind: 'start', routineId: 'a' }] });
     expect(coachTips(base({ routines: [] }))[0].actions[0]).toMatchObject({ path: '/program' });
   });
   it('si todo va bien no inventa problemas', () => {
@@ -120,17 +121,47 @@ describe('ejercicios que no avanzan', () => {
     expect(exerciseIssues(w, exercises, [], NOW)[0]).toMatchObject({ kind: 'stall', sessions: 3, suggest: { weightKg: 70, reps: 8 } });
     expect(exerciseIssues(w.slice(1), exercises, [], NOW)).toEqual([]);
   });
-  it('no insiste tras haber bajado el peso, ni con ejercicios abandonados', () => {
-    const w = [12, 9, 6, 3].map((d) => wk(d, [['pecho', 80, 9]]));
-    const reset = routine('a', { exercises: [{ exerciseId: 'pecho', restSeconds: 60, sets: [], progression: { ...P, start: { at: wk(2, []).startedAt, weightKg: 72.5, reps: 8 } } }] });
-    expect(exerciseIssues(w, exercises, [reset], NOW)).toEqual([]);
+  it('tras bajar el peso solo cuenta lo nuevo, aunque tarde semanas en recuperarse', () => {
+    const before = [70, 63, 56, 49].map((d) => wk(d, [['pecho', 100, 8]]));
+    const start = { at: wk(45, []).startedAt, weightKg: 90, reps: 8 };
+    const plan = routine('a', { exercises: [{ exerciseId: 'pecho', restSeconds: 60, sets: [], progression: { ...P, start } }] });
+    expect(exerciseIssues([...before, wk(46, [['pecho', 100, 8]])], exercises, [plan], new Date(2026, 11, 24 - 44))).toEqual([]);
+    const after = [wk(42, [['pecho', 90, 8]], { ...P, start }), wk(35, [['pecho', 90, 9]]), wk(28, [['pecho', 90, 10]]), wk(21, [['pecho', 92.5, 8]]), wk(14, [['pecho', 92.5, 9]]), wk(7, [['pecho', 92.5, 10]]), wk(1, [['pecho', 95, 8]])];
+    expect(exerciseIssues([...before, ...after], exercises, [plan], NOW)).toEqual([]);
+    // Si desde entonces se vuelve a parar de verdad, sí avisa.
+    const stuck = [wk(42, [['pecho', 90, 9]], { ...P, start }), ...[35, 28, 21, 14, 7].map((d) => wk(d, [['pecho', 90, 9]]))];
+    expect(exerciseIssues([...before, ...stuck], exercises, [plan], NOW)[0]).toMatchObject({ kind: 'stall', sessions: 5 });
+  });
+  it('volver de un parón con menos peso no es estancarse, ni mejorar poco a poco', () => {
+    const before = [60, 57, 54].map((d) => wk(d, [['pecho', 100, 9]]));
+    const back = [10, 7, 4, 1].map((d, i) => wk(d, [['pecho', 85, 8 + Math.min(i, 2)]]));
+    expect(exerciseIssues([...before, ...back], exercises, [], NOW)).toEqual([]);
+    expect(exerciseIssues([wk(13, [['pecho', 100, 9]]), wk(10, [['pecho', 85, 8]]), wk(7, [['pecho', 85, 9]]), wk(3, [['pecho', 85, 10]])], exercises, [], NOW)).toEqual([]);
+  });
+  it('ignora ejercicios abandonados y asistidos, donde menos kilos es mejor', () => {
     expect(exerciseIssues([52, 49, 46, 43].map((d) => wk(d, [['pecho', 80, 9]])), exercises, [], NOW)).toEqual([]);
+    expect(exerciseIssues([12, 9, 6, 3].map((d, i) => wk(d, [['asistida', 40 - i * 5, 9]])), exercises, [], NOW)).toEqual([]);
+    expect(exerciseIssues([6, 3].map((d) => wk(d, [['asistida', 30, 5]])), exercises, [], NOW)).toEqual([]);
+  });
+  it('cambiar el rango de repeticiones no convierte lo anterior en fallos', () => {
+    const w = [15, 12, 9, 6].map((d, i) => wk(d, [['pecho', 90 + i, 5]], { repMin: 4, repMax: 6, increment: 2.5 }));
+    expect(exerciseIssues([...w, wk(2, [['pecho', 80, 7]])], exercises, [], NOW)).toEqual([]);
+  });
+  it('sin peso apuntado, el progreso son las repeticiones', () => {
+    expect(exerciseIssues([9, 6, 3].map((d, i) => wk(d, [['pecho', 0, 8 + i * 2]])), exercises, [], NOW)).toEqual([]);
+  });
+  it('el nuevo peso se adapta al rango de cada rutina', () => {
+    expect(resetFor(P, 90, 8)).toEqual({ weightKg: 90, reps: 8 });
+    const light = resetFor({ repMin: 15, repMax: 20, increment: 2.5 }, 90, 4);
+    expect(light.reps).toBe(15);
+    expect(light.weightKg).toBeLessThan(75);
   });
 });
 
 describe('reparto por grupos', () => {
   it('cuenta días, también del trabajo indirecto, y series del músculo principal', () => {
-    const loads = groupLoads(steady, exercises, NOW)!;
+    const { loads, perWeek } = groupLoads(steady, exercises, NOW)!;
+    expect(perWeek).toBe(3);
     const of = (g: string) => loads.find((l) => l.group === g)!;
     expect(of('Pecho')).toMatchObject({ days: 3, sets: 9 });
     expect(of('Hombros')).toMatchObject({ days: 3, sets: 0 });
@@ -176,5 +207,31 @@ describe('durante y después', () => {
     expect(r.points[0]).toContain('Press');
     expect(r.points[1]).toContain('Remo');
     expect(reviewWorkout(wk(0, [['pierna', 100, 9]]), [], exercises).points[0]).toContain('Mismo plan');
+  });
+});
+
+describe('medias que no engañan', () => {
+  it('tras unas vacaciones se empieza a contar de nuevo', () => {
+    const w = [...steady.map((_, i) => ({ ...wk(24 + i * 2, [['pecho', 60, 9], ['pierna', 60, 9]]), id: `v${i}` })), wk(3, [['pecho', 60, 9]]), wk(1, [['pecho', 60, 9]])];
+    expect(ids({ workouts: w })).not.toContain('frequency');
+    expect(ids({ workouts: w })).not.toContain('days');
+  });
+  it('con un entreno por semana pide más días, no otro reparto', () => {
+    const w = [27, 20, 13, 6].map((d) => wk(d, [['pecho', 90 - d, 9], ['espalda', 90 - d, 9], ['pierna', 90 - d, 9]]));
+    const got = ids({ workouts: w });
+    expect(got).toContain('days');
+    expect(got).not.toContain('frequency');
+  });
+  it('el cardio se divide entre las semanas registradas', () => {
+    const run = (d: number): Activity => ({ id: `a${d}`, sport: 'run', name: '', startedAt: wk(d, []).startedAt, elapsedSec: 3600, movingSec: 3600, distanceM: 1, source: 'gpx', splits: [], bests: [] });
+    expect(cardioMinutes([1, 2, 3].map(run), [], exercises, NOW)).toBeUndefined();
+    expect(cardioMinutes([1, 6, 13].map(run), [], exercises, NOW)).toBe(90);
+  });
+  it('con rutinas sin estrenar no dice que falten', () => {
+    expect(answer('today', base()).actions[0]).toMatchObject({ kind: 'start', routineId: 'a' });
+    expect(answer('today', base({ routines: [] })).actions[0]).toMatchObject({ path: '/program' });
+  });
+  it('un entreno solo de cardio no habla de repeticiones', () => {
+    expect(reviewWorkout(wk(0, [['cinta', 0, 0]], null), [], exercises).points[0]).not.toContain('repetición');
   });
 });

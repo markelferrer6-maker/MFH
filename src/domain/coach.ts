@@ -1,5 +1,5 @@
-import { groupsOf, MAIN_GROUPS, movementOf, type Group } from '../data/movements';
-import type { Activity, Exercise, Routine, Workout, WorkoutExercise } from '../db/schema';
+import { groupsOf, isAssisted, MAIN_GROUPS, movementOf, type Group } from '../data/movements';
+import type { Activity, Exercise, Progression, Routine, Workout, WorkoutExercise } from '../db/schema';
 import type { Today, WeekPlan } from './plan';
 import type { Goal } from './program';
 import {
@@ -10,6 +10,7 @@ import {
   epley,
   exerciseSessions,
   sessionsWithoutProgress,
+  sinceRestart,
   STALL_SESSIONS,
   weekStart,
   weekStreak,
@@ -76,6 +77,7 @@ export const SOURCE_OWN = 'Orientativo: criterio de la app';
 /** Con menos historial que esto no se juzga el reparto de la semana. */
 export const MIN_HISTORY_DAYS = 14;
 const LOOKBACK_DAYS = 28;
+const PAUSE_DAYS = 10;
 
 const doneBefore = (workouts: Workout[], now: Date): Workout[] =>
   workouts.filter((w) => w.status === 'done' && Date.parse(w.startedAt) <= now.getTime()).sort((a, b) => a.startedAt.localeCompare(b.startedAt));
@@ -91,16 +93,21 @@ export interface GroupLoad {
 }
 
 /** Media de las últimas 4 semanas (o de las que haya). undefined si hay menos de dos. */
-export function groupLoads(workouts: Workout[], exercises: Map<string, Exercise>, now = new Date()): GroupLoad[] | undefined {
-  const done = doneBefore(workouts, now);
+export function groupLoads(workouts: Workout[], exercises: Map<string, Exercise>, now = new Date()): { loads: GroupLoad[]; perWeek: number } | undefined {
+  const all = doneBefore(workouts, now);
+  // Tras unas vacaciones se empieza a contar de nuevo: si no, la media solo diría que las hubo.
+  const back = all.findLastIndex((w, i) => i > 0 && Date.parse(w.startedAt) - Date.parse(all[i - 1].startedAt) >= PAUSE_DAYS * DAY_MS);
+  const done = all.slice(Math.max(0, back));
   if (done.length === 0) return undefined;
   const span = daysAgo(done[0].startedAt, now) + 1;
   if (span < MIN_HISTORY_DAYS) return undefined;
   const window = Math.min(LOOKBACK_DAYS, span);
   const days = new Map<Group, Set<string>>();
   const sets = new Map<Group, number>();
+  let sessions = 0;
   for (const w of done) {
     if (daysAgo(w.startedAt, now) >= window) continue;
+    sessions++;
     for (const e of w.exercises) {
       const exercise = exercises.get(e.exerciseId);
       const n = countedSets(e.sets).length;
@@ -111,7 +118,10 @@ export function groupLoads(workouts: Workout[], exercises: Map<string, Exercise>
     }
   }
   const weeks = window / 7;
-  return MAIN_GROUPS.map((group) => ({ group, days: (days.get(group)?.size ?? 0) / weeks, sets: (sets.get(group) ?? 0) / weeks }));
+  return {
+    loads: MAIN_GROUPS.map((group) => ({ group, days: (days.get(group)?.size ?? 0) / weeks, sets: (sets.get(group) ?? 0) / weeks })),
+    perWeek: sessions / weeks,
+  };
 }
 
 /** Por debajo de esto se considera que un grupo no llega a dos días por semana (se perdona alguna semana suelta). */
@@ -142,7 +152,7 @@ const setsBelow = (s: SessionStat, repMin: number): boolean => {
 export function exerciseIssues(workouts: Workout[], exercises: Map<string, Exercise>, routines: Routine[], now = new Date()): ExerciseIssue[] {
   const done = doneBefore(workouts, now);
   const recent = new Set(done.filter((w) => daysAgo(w.startedAt, now) <= 21).flatMap((w) => w.exercises.map((e) => e.exerciseId)));
-  // Tras bajar el peso a propósito se dejan cuatro semanas antes de volver a opinar.
+  // Tras bajar el peso a propósito, solo cuenta lo que se haga desde entonces.
   const resetAt = new Map<string, string>();
   for (const r of routines) {
     for (const e of r.exercises) {
@@ -153,19 +163,19 @@ export function exerciseIssues(workouts: Workout[], exercises: Map<string, Exerc
   const out: ExerciseIssue[] = [];
   for (const id of recent) {
     const exercise = exercises.get(id);
-    if (!exercise || (exercise.type !== 'weight_reps' && exercise.type !== 'reps')) continue;
-    const reset = resetAt.get(id);
-    if (reset && daysAgo(reset, now) < LOOKBACK_DAYS) continue;
-    const sessions = exerciseSessions(done, id);
+    if (!exercise || (exercise.type !== 'weight_reps' && exercise.type !== 'reps') || isAssisted(exercise)) continue;
+    const reset = resetAt.get(id) ?? '';
+    const sessions = sinceRestart(exerciseSessions(done, id).filter((s) => s.date >= reset));
     const last = sessions.at(-1);
     if (!last) continue;
-    const progression = done.findLast((w) => w.id === last.workoutId)?.exercises.find((e) => e.exerciseId === id)?.progression;
+    const { progression } = last;
     const step = progression?.increment ?? PLATE_STEP;
 
     if (exercise.type === 'weight_reps' && progression && last.bestWeight > 0) {
       let heavy = 0;
       for (const s of [...sessions].reverse()) {
-        if (!setsBelow(s, progression.repMin)) break;
+        // Con otro rango se buscaba otra cosa: esas sesiones no son fallos.
+        if (s.progression?.repMin !== progression.repMin || !setsBelow(s, progression.repMin)) break;
         heavy++;
       }
       if (heavy >= 2) {
@@ -197,11 +207,18 @@ export function exerciseIssues(workouts: Workout[], exercises: Map<string, Exerc
   return out.sort((a, b) => Number(b.kind === 'heavy') - Number(a.kind === 'heavy') || b.sessions - a.sessions);
 }
 
+/** Ese mismo esfuerzo, pasado al rango de repeticiones de cada rutina. */
+export function resetFor(p: Progression, weightKg: number, reps: number): { weightKg: number; reps: number } {
+  if (p.repMin === reps) return { weightKg, reps };
+  const kg = floorTo(epley(weightKg, reps) / (1 + p.repMin / 30), p.increment);
+  return { weightKg: Math.max(kg, p.increment), reps: p.repMin };
+}
+
 function issueTip(i: ExerciseIssue, routines: Routine[]): Tip {
   const { name, id } = i.exercise;
   const routine = routines.find((r) => r.exercises.some((e) => e.exerciseId === id));
   // El punto de partida se guarda en la rutina: sin ella, o sin progresión, no hay dónde.
-  const adjustable = routines.some((r) => r.exercises.some((e) => e.exerciseId === id && e.progression !== null));
+  const adjustable = routines.some((r) => r.exercises.some((e) => e.exerciseId === id && e.progression));
   const actions: CoachAction[] = [
     ...(i.suggest && adjustable
       ? [{ kind: 'reset' as const, exerciseId: id, ...i.suggest, label: `Bajar a ${comma(i.suggest.weightKg)} kg` }]
@@ -225,7 +242,7 @@ function issueTip(i: ExerciseIssue, routines: Routine[]): Tip {
     id: `stall:${id}`,
     tone: 'alert',
     pose: 'piensa',
-    title: `${name} está estancado`,
+    title: `No avanzas en ${name}`,
     text: i.suggest
       ? 'Prueba a bajar un 10 % y remontar poco a poco. Si ya lo has hecho, cambia el rango de repeticiones o el ejercicio.'
       : 'Prueba a añadir una serie, descansar más entre ellas o cambiar a un ejercicio parecido.',
@@ -325,7 +342,7 @@ export function coachTips(input: CoachInput): Tip[] {
           routines.length > 0
             ? 'Haz tu primer entreno y empezaré a darte consejos con tus propios números.'
             : 'Dime cuántos días puedes entrenar y te preparo un programa completo.',
-        actions: routines.length > 0 ? [] : [{ kind: 'open', path: '/program', label: 'Crear mi programa' }],
+        actions: routines.length > 0 ? [{ kind: 'start', routineId: routines[0].id, label: `Empezar ${routines[0].name}` }] : [{ kind: 'open', path: '/program', label: 'Crear mi programa' }],
       },
     ];
   }
@@ -356,10 +373,23 @@ export function coachTips(input: CoachInput): Tip[] {
   const issues = exerciseIssues(done, exercises, routines, now);
   tips.push(...issues.slice(0, 3).map((i) => issueTip(i, routines)));
 
-  // Tras un parón, las medias de cuatro semanas solo repetirían que ha habido un parón.
-  const loads = gap < 7 ? groupLoads(done, exercises, now) : undefined;
+  const measured = gap < 7 ? groupLoads(done, exercises, now) : undefined;
+  const loads = measured?.loads;
+  // Con menos de dos entrenos por semana no hay reparto que valga: faltan días.
+  const fewDays = measured !== undefined && measured.perWeek < LOW_DAYS;
   const low = (loads ?? []).filter((l) => l.days < LOW_DAYS).sort((a, b) => a.days - b.days);
-  if (low.length > 0) {
+  if (fewDays) {
+    tips.push({
+      id: 'days',
+      tone: 'info',
+      pose: 'explica',
+      title: 'Un día más a la semana',
+      text: 'Con dos entrenos de cuerpo entero por semana ya cumples lo recomendado. Pueden ser cortos.',
+      why: `Media reciente: ${comma(Math.round(measured.perWeek * 10) / 10)} entrenos de fuerza por semana. Lo recomendado es trabajar cada grupo grande 2 o más días.`,
+      source: `${SOURCE_WHO} y ${SOURCE_ACSM}`,
+      actions: [{ kind: 'open', path: '/plan', label: 'Planificar la semana' }],
+    });
+  } else if (low.length > 0) {
     const names = low.map((l) => l.group.toLowerCase());
     const most = low.length >= 4;
     // Si alguna rutina ya cubre lo que falta, basta con hacerla más.
@@ -385,8 +415,10 @@ export function coachTips(input: CoachInput): Tip[] {
         : [{ kind: 'open', path: '/program', label: 'Crear programa' }],
     });
   }
-  if (goal === 'muscle' && loads) {
-    const few = loads.filter((l) => l.group !== 'Hombros' && l.days >= LOW_DAYS && l.sets < 9).sort((a, b) => a.sets - b.sets);
+  if (goal === 'muscle' && loads && !fewDays) {
+    // Con dos días por semana, diez series por músculo no caben en una sesión razonable.
+    const enough = measured!.perWeek < 2.5 ? 6 : 7.5;
+    const few = loads.filter((l) => l.group !== 'Hombros' && l.days >= LOW_DAYS && l.sets < enough).sort((a, b) => a.sets - b.sets);
     if (few.length > 0) {
       tips.push({
         id: 'volume',
@@ -409,7 +441,7 @@ export function coachTips(input: CoachInput): Tip[] {
       pose: 'explica',
       title: 'Un poco más de cardio',
       text: 'Caminar rápido también cuenta. Si es intenso, como correr fuerte, vale con la mitad de minutos.',
-      why: `Media de las últimas 4 semanas: ${Math.round(cardio)} min por semana apuntados en la app. Lo recomendado son 150–300 de intensidad moderada.`,
+      why: `Media reciente: ${Math.round(cardio)} min por semana apuntados en la app. Lo recomendado son 150–300 de intensidad moderada.`,
       source: SOURCE_WHO,
       actions: [],
     });
@@ -454,26 +486,22 @@ export function coachTips(input: CoachInput): Tip[] {
   return tips;
 }
 
-/** Minutos semanales de cardio, de media. undefined si no se registra cardio en la app. */
+/** Minutos semanales de cardio, de media. undefined si se registra desde hace menos de dos semanas. */
 export function cardioMinutes(activities: Activity[], workouts: Workout[], exercises: Map<string, Exercise>, now = new Date()): number | undefined {
-  const recent = (iso: string) => Date.parse(iso) <= now.getTime() && daysAgo(iso, now) < LOOKBACK_DAYS;
-  let sec = 0;
-  let any = false;
-  for (const a of activities) {
-    if (!recent(a.startedAt)) continue;
-    any = true;
-    sec += a.movingSec;
-  }
+  const sessions = activities.map((a) => ({ at: a.startedAt, sec: a.movingSec }));
   for (const w of workouts) {
-    if (!recent(w.startedAt)) continue;
     for (const e of w.exercises) {
       const exercise = exercises.get(e.exerciseId);
       if (!exercise || (exercise.muscle !== 'Cardio' && movementOf(exercise)?.pattern !== 'cardio')) continue;
-      any = true;
-      sec += countedSets(e.sets).reduce((n, s) => n + (s.durationSec ?? 0), 0);
+      sessions.push({ at: w.startedAt, sec: countedSets(e.sets).reduce((n, s) => n + (s.durationSec ?? 0), 0) });
     }
   }
-  return any ? sec / 60 / 4 : undefined;
+  const past = sessions.filter((s) => Date.parse(s.at) <= now.getTime());
+  const recent = past.filter((s) => daysAgo(s.at, now) < LOOKBACK_DAYS);
+  if (recent.length === 0) return undefined;
+  const span = Math.max(...past.map((s) => daysAgo(s.at, now))) + 1;
+  if (span < MIN_HISTORY_DAYS) return undefined;
+  return recent.reduce((n, s) => n + s.sec, 0) / 60 / (Math.min(span, LOOKBACK_DAYS) / 7);
 }
 
 export const DISMISS_DAYS = 7;
@@ -513,7 +541,7 @@ export function answer(id: QuestionId, input: CoachInput): Answer {
   }
   if (id === 'progress') return answerProgress(input, done, now);
   if (id === 'missing') {
-    const loads = groupLoads(done, input.exercises, now);
+    const loads = groupLoads(done, input.exercises, now)?.loads;
     if (!loads) return { pose: 'piensa', text: 'Necesito un par de semanas de entrenos para ver cómo repartes el trabajo.', actions: [] };
     const low = loads.filter((l) => l.days < LOW_DAYS);
     return {
@@ -523,7 +551,7 @@ export function answer(id: QuestionId, input: CoachInput): Answer {
           ? `Lo recomendado es trabajar cada grupo grande 2 o más días por semana. Te ${low.length === 1 ? 'falta' : 'faltan'} ${listOf(low.map((l) => l.group.toLowerCase()))}.`
           : 'Todos los grupos grandes llegan a dos días por semana. Nada que añadir.',
       rows: loads.map((l) => ({ label: l.group, value: `${comma(Math.round(l.days * 10) / 10)} días · ${Math.round(l.sets)} series`, good: l.days >= LOW_DAYS })),
-      note: 'Media semanal de las últimas 4 semanas. Los días cuentan también el trabajo indirecto (el press de pecho trabaja hombro); las series, solo el músculo principal.',
+      note: 'Media semanal reciente (hasta 4 semanas). Los días cuentan también el trabajo indirecto (el press de pecho trabaja hombro); las series, solo el músculo principal.',
       actions: low.length > 0 ? [{ kind: 'open', path: '/program', label: 'Crear programa' }] : [],
     };
   }
@@ -540,6 +568,10 @@ export function answer(id: QuestionId, input: CoachInput): Answer {
 function answerToday(input: CoachInput, done: Workout[], now: Date): Answer {
   const { today, exercises } = input;
   if (today.kind === 'none') {
+    const [first] = input.routines;
+    if (first) {
+      return { pose: 'hola', text: `Aún no has estrenado ninguna rutina. Yo empezaría por ${first.name}.`, actions: [{ kind: 'start', routineId: first.id, label: 'Empezar entreno' }] };
+    }
     return { pose: 'hola', text: 'No tienes rutinas todavía. Te preparo un programa en un minuto.', actions: [{ kind: 'open', path: '/program', label: 'Crear mi programa' }] };
   }
   if (today.kind === 'done') {
@@ -638,7 +670,7 @@ export function reviewWorkout(workout: Workout, history: Workout[], exercises: M
   for (const e of workout.exercises) {
     const p = e.progression;
     const exercise = exercises.get(e.exerciseId);
-    if (!p || exercise?.type !== 'weight_reps') continue;
+    if (!p || exercise?.type !== 'weight_reps' || isAssisted(exercise)) continue;
     const sets = countedSets(e.sets).filter((s) => s.weightKg && s.reps !== undefined);
     if (sets.length === 0) continue;
     if (sets.every((s) => s.reps! >= p.repMax)) up.push(exercise.name);
@@ -647,7 +679,8 @@ export function reviewWorkout(workout: Workout, history: Workout[], exercises: M
   const points: string[] = [];
   if (up.length > 0) points.push(`Sube el peso en ${listOf(up.slice(0, 3))}: has llegado al tope en todas las series.`);
   if (down.length > 0) points.push(`En ${listOf(down.slice(0, 3))} te has quedado corto de repeticiones. Si se repite, baja un poco.`);
-  if (points.length === 0) points.push('Mismo plan la próxima vez: busca una repetición más en alguna serie.');
+  const strength = workout.exercises.some((e) => exercises.get(e.exerciseId)?.type === 'weight_reps' || exercises.get(e.exerciseId)?.type === 'reps');
+  if (points.length === 0) points.push(!strength ? 'Hecho y apuntado. La próxima vez, lo mismo o un poco más.' : 'Mismo plan la próxima vez: busca una repetición más en alguna serie.');
   return {
     pose: records.size > 0 ? 'celebra' : down.length > 0 && up.length === 0 ? 'piensa' : 'hola',
     title: records.size > 0 ? '¡Qué buen día!' : 'Un entreno más en la cuenta',

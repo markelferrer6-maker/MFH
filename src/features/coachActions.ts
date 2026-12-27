@@ -2,9 +2,8 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { useMemo } from 'react';
 import { db, getSetting, setSetting } from '../db/db';
 import type { Progression } from '../db/schema';
-import { activeTips, coachTips, type CoachAction, type CoachInput, type Tip } from '../domain/coach';
+import { activeTips, coachTips, resetFor, type CoachAction, type CoachInput, type Tip } from '../domain/coach';
 import { normalizePlan, todayPlan } from '../domain/plan';
-import { DEFAULT_INCREMENT, DEFAULT_RANGE } from '../domain/progression';
 import { coachSettings, useActivities, useDoneWorkouts, useExerciseMap, useSettings, useToday, type CoachSettings } from '../lib/hooks';
 import { navigate } from '../lib/router';
 import { toast } from '../ui/toast';
@@ -57,20 +56,21 @@ export async function runCoachAction(action: CoachAction): Promise<void> {
     if (routine) await startWorkout(routine);
     return;
   }
-  // Nuevo punto de partida en todas las rutinas que tienen el ejercicio.
+  // Nuevo punto de partida en las rutinas que tienen el ejercicio, cada una con su rango.
   const { exerciseId, weightKg, reps } = action;
   const at = new Date().toISOString();
   const before = new Map<string, (Progression | null | undefined)[]>();
   await db.transaction('rw', db.routines, async () => {
     for (const r of await db.routines.toArray()) {
-      if (!r.exercises.some((e) => e.exerciseId === exerciseId && e.progression !== null)) continue;
+      if (!r.exercises.some((e) => e.exerciseId === exerciseId && e.progression)) continue;
       before.set(r.id, r.exercises.map((e) => e.progression));
       await db.routines.put({
         ...r,
+        // Con otra fecha, un borrador sin guardar de la rutina no puede pisar el cambio.
+        updatedAt: at,
         exercises: r.exercises.map((e) => {
-          if (e.exerciseId !== exerciseId || e.progression === null) return e;
-          const p = e.progression ?? { repMin: reps, repMax: reps + DEFAULT_RANGE, increment: DEFAULT_INCREMENT };
-          return { ...e, progression: { ...p, start: { at, weightKg, reps } } };
+          if (e.exerciseId !== exerciseId || !e.progression) return e;
+          return { ...e, progression: { ...e.progression, start: { at, ...resetFor(e.progression, weightKg, reps) } } };
         }),
       });
     }
@@ -82,6 +82,7 @@ export async function runCoachAction(action: CoachAction): Promise<void> {
         if (!r) continue;
         await db.routines.put({
           ...r,
+          updatedAt: new Date().toISOString(),
           exercises: r.exercises.map((e, i) => {
             if (e.exerciseId !== exerciseId || e.progression?.start?.at !== at) return e;
             const { progression: _p, ...rest } = e;

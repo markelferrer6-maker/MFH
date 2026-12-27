@@ -1,6 +1,6 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { useMemo, useRef, useState } from 'react';
-import type { Group, Pattern } from '../data/movements';
+import { MAIN_GROUPS, type Group, type Pattern } from '../data/movements';
 import { db, setSetting } from '../db/db';
 import { uid, type Routine } from '../db/schema';
 import { DAY_NAMES, normalizePlan } from '../domain/plan';
@@ -14,9 +14,11 @@ import {
   GOALS,
   MINUTE_OPTIONS,
   splitName,
+  otherGear,
+  swapItem,
   toRoutines,
+  weeklyDays,
   WEEKDAYS,
-  withExercise,
   type Goal,
   type ProgramDay,
   type ProgramInput,
@@ -122,8 +124,8 @@ export function ProgramBuilder() {
     if (goal !== coach.goal) await patchCoach({ goal });
   };
 
-  const setItem = (d: number, k: number, item: ProgramItem | null) =>
-    setProgram((p) => p!.map((day, i) => (i !== d ? day : { ...day, items: item ? day.items.map((x, j) => (j === k ? item : x)) : day.items.filter((_, j) => j !== k) })));
+  const removeItem = (d: number, k: number) =>
+    setProgram((p) => p!.map((day, i) => (i !== d ? day : { ...day, items: day.items.filter((_, j) => j !== k) })));
 
   const swap = (d: number, k: number) => {
     const day = program![d];
@@ -138,7 +140,7 @@ export function ProgramBuilder() {
               className="list-item"
               key={c.exercise.id}
               onClick={() => {
-                setItem(d, k, withExercise(item, c));
+                setProgram((p) => swapItem(p!, d, k, c));
                 close();
               }}
             >
@@ -218,14 +220,19 @@ export function ProgramBuilder() {
 
   if (program) {
     const total = program.filter((d) => d.items.length > 0).length;
+    const perWeek = weeklyDays(program);
+    const short = MAIN_GROUPS.filter((g) => (perWeek.get(g) ?? 0) < 2).map((g) => g.toLowerCase());
     return (
       <Page title="Tu programa" back="/program" onBack={() => { setProgram(null); top(); }}>
         <div className="coach-stage">
           <CoachFigure pose="explica" size="lg" />
           <CoachBubble>
             <p>
-              <b>{splitName(input.days)}</b>, {input.days} días. Cada grupo grande se trabaja al menos dos veces por semana
-              {input.avoid.length > 0 ? ', sin lo que me has pedido evitar' : ''}. Cambia o quita lo que quieras antes de guardar.
+              <b>{splitName(input.days)}</b>, {input.days} días.{' '}
+              {short.length === 0
+                ? 'Cada grupo grande se trabaja al menos dos veces por semana.'
+                : `Ojo, así se trabaja menos de dos veces por semana: ${short.join(', ')}.`}{' '}
+              Cambia o quita lo que quieras antes de guardar.
             </p>
           </CoachBubble>
         </div>
@@ -249,13 +256,18 @@ export function ProgramBuilder() {
                 <button className="icon-btn" onClick={() => swap(d, k)} aria-label={`Cambiar ${item.exercise.name}`}>
                   <Icon name="swap" size={20} />
                 </button>
-                <button className="icon-btn" onClick={() => setItem(d, k, null)} aria-label={`Quitar ${item.exercise.name}`}>
+                <button className="icon-btn" onClick={() => removeItem(d, k)} aria-label={`Quitar ${item.exercise.name}`}>
                   <Icon name="close" size={20} />
                 </button>
               </div>
             ))}
           </section>
         ))}
+        {otherGear(program, input.gear) && (
+          <p className="small muted">
+            Para algunos movimientos no tengo nada con el material que has elegido: ahí he puesto lo más parecido.
+          </p>
+        )}
         <p className="small muted">
           Series, repeticiones, descansos y tiempos son orientativos. Si es la primera vez que haces un ejercicio, empieza con un peso
           que controles y deja un par de repeticiones de margen.
@@ -292,7 +304,7 @@ export function ProgramBuilder() {
       />
       <Options<Group>
         label="¿Algo que priorizar?"
-        hint="Opcional, hasta dos: tendrán más series."
+        hint="Opcional, hasta dos: tendrán más series si caben en tu tiempo."
         options={FOCUS.map((g) => ({ id: g, label: g }))}
         selected={input.focus}
         disabled={(g) => input.focus.length >= MAX_FOCUS && !input.focus.includes(g)}

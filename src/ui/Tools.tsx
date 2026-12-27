@@ -24,6 +24,8 @@ export function ProgressionForm({
   const [repMax, setRepMax] = useState(value?.repMax ?? (value?.repMin ?? 8) + DEFAULT_RANGE);
   const [increment, setIncrement] = useState(value?.increment ?? DEFAULT_INCREMENT);
   const top = Math.max(repMin, repMax);
+  // El punto de partida se conserva mientras no cambie el rango.
+  const start = value?.start && value.repMin === repMin && value.repMax === top ? { start: value.start } : {};
 
   if (type === 'reps') {
     return (
@@ -31,7 +33,7 @@ export function ProgressionForm({
         <p className="sheet-msg">
           En ejercicios sin peso, el objetivo de cada serie es hacer una repetición más que la última vez.
         </p>
-        <button className="btn primary block" onClick={() => onSave({ repMin, repMax: top, increment })}>
+        <button className="btn primary block" onClick={() => onSave({ repMin, repMax: top, increment, ...start })}>
           Activar progresión
         </button>
         <button className="btn block" onClick={() => onSave(null)}>
@@ -79,7 +81,7 @@ export function ProgressionForm({
         Con esto: al hacer {top} repeticiones en una serie, la próxima vez serán {kg(increment)} kg más y {repMin}{' '}
         repeticiones.
       </p>
-      <button className="btn primary block" onClick={() => onSave({ repMin, repMax: top, increment })}>
+      <button className="btn primary block" onClick={() => onSave({ repMin, repMax: top, increment, ...start })}>
         Guardar
       </button>
       <button className="btn block" onClick={() => onSave(null)}>

@@ -1,4 +1,4 @@
-import { folderOf, movementOf, PATTERN_GROUPS, type Gear, type Group, type Movement, type Pattern } from '../data/movements';
+import { folderOf, isAssisted, MAIN_GROUPS, movementOf, PATTERN_GROUPS, type Gear, type Group, type Movement, type Pattern } from '../data/movements';
 import type { Exercise, PlannedSet, Progression, Routine, RoutineExercise, SetValues, Workout } from '../db/schema';
 import { CATALOG_BY_ID, catalogNotInLibrary, exerciseFromCatalog } from '../lib/catalog';
 import { epley, exerciseSessions } from './stats';
@@ -202,6 +202,18 @@ export function withExercise(item: ProgramItem, c: Candidate): ProgramItem {
   return { ...rest, exercise: c.exercise, isNew: c.isNew, ...(timed ? { durationSec } : {}) };
 }
 
+/** Cambia un ejercicio. Si ya sale otro día, toma sus repeticiones y su descanso. */
+export function swapItem(program: ProgramDay[], d: number, k: number, c: Candidate): ProgramDay[] {
+  const twin = program.flatMap((day) => day.items).find((i) => i.exercise.id === c.exercise.id);
+  const base = program[d].items[k];
+  const next = withExercise(twin ? { ...base, repMin: twin.repMin, repMax: twin.repMax, restSeconds: twin.restSeconds } : base, c);
+  return program.map((day, i) => (i === d ? { ...day, items: day.items.map((x, j) => (j === k ? next : x)) } : day));
+}
+
+/** Movimientos para los que no hay nada con el material pedido y se ha puesto otra cosa. */
+export const otherGear = (program: ProgramDay[], gear: ProgramInput['gear']): boolean =>
+  program.some((d) => d.items.some((i) => i.pattern !== 'cardio' && !gearFits(movementOf(i.exercise)?.gear ?? 'body', gear)));
+
 export function buildProgram(input: ProgramInput, library: Exercise[], history: Workout[]): ProgramDay[] {
   const list = candidates(library, history);
   const keys = SPLITS[Math.min(6, Math.max(2, input.days))];
@@ -213,7 +225,10 @@ export function buildProgram(input: ProgramInput, library: Exercise[], history: 
   };
   const focused = (p: Pattern): boolean => input.focus.some((g) => PATTERN_GROUPS[p][0] === g);
 
-  return keys.map((key) => {
+  // 1. La semana entera, sin mirar el tiempo.
+  // Un ejercicio repetido lleva siempre las mismas repeticiones: su historial es uno solo.
+  const doses = new Map<string, Dose>();
+  const days: ProgramDay[] = keys.map((key) => {
     const { name, slots } = DAYS[key];
     const items: ProgramItem[] = [];
     for (const slot of slots) {
@@ -223,43 +238,90 @@ export function buildProgram(input: ProgramInput, library: Exercise[], history: 
       const taken = new Set(items.map((i) => folderOf(i.exercise)));
       const choice = rank(list, pattern, input.gear, used).find((c) => !taken.has(folderOf(c.exercise)));
       if (!choice) continue;
-      const dose = doseFor(input.goal, pattern, items.length, input.minutes);
-      const base: ProgramItem = { pattern, exercise: choice.exercise, isNew: choice.isNew, ...dose, sets: dose.sets + (focused(pattern) ? 1 : 0) };
-      items.push(withExercise(base, choice));
+      const dose = doses.get(choice.exercise.id) ?? doseFor(input.goal, pattern, items.length, input.minutes);
+      doses.set(choice.exercise.id, dose);
+      items.push(withExercise({ pattern, exercise: choice.exercise, isNew: choice.isNew, ...dose }, choice));
     }
-
-    // El cardio reserva su sitio antes de recortar.
-    let cardio: ProgramItem | undefined;
-    const machine = input.goal === 'fat' && input.minutes >= 45 ? rank(list, 'cardio', 'both')[0] : undefined;
-    if (machine) {
-      cardio = { pattern: 'cardio', exercise: machine.exercise, isNew: machine.isNew, sets: 1, repMin: 1, repMax: 1, restSeconds: 0, durationSec: CARDIO_SEC };
-    }
-    fit(items, input.minutes * 60 - WARMUP_SEC - (cardio ? itemSec(cardio) : 0), focused);
-    if (cardio) items.push(cardio);
     for (const i of items) used.add(i.exercise.id);
     return { name, items };
   });
+
+  // 2. El cardio reserva su sitio antes de recortar.
+  const machine = input.goal === 'fat' && input.minutes >= 45 ? rank(list, 'cardio', 'both')[0] : undefined;
+  const cardio: ProgramItem | undefined = machine && {
+    pattern: 'cardio', exercise: machine.exercise, isNew: machine.isNew, sets: 1, repMin: 1, repMax: 1, restSeconds: 0, durationSec: CARDIO_SEC,
+  };
+  const budget = input.minutes * 60 - WARMUP_SEC - (cardio ? itemSec(cardio) : 0);
+
+  // 3. Se recorta cada día y, con lo que sobre, se refuerza lo priorizado.
+  for (const day of days) {
+    fit(days, day, budget, focused);
+    boost(days, day, budget, focused);
+  }
+  if (cardio) for (const day of days) day.items.push(cardio);
+  return days;
 }
 
-/** Los cuatro primeros huecos cubren los grupos grandes del día: nunca se quitan. */
+/** Los cuatro primeros huecos son la base del día: nunca se quitan. */
 const CORE_SLOTS = 4;
+const totalSec = (items: ProgramItem[]): number => items.reduce((sum, i) => sum + itemSec(i), 0);
 
-/** Recorta hasta que cabe: primero accesorios (los priorizados, al final) y luego series. */
-function fit(items: ProgramItem[], budgetSec: number, focused: (p: Pattern) => boolean): void {
-  const total = () => items.reduce((sum, i) => sum + itemSec(i), 0);
-  while (total() > budgetSec && items.length > CORE_SLOTS) {
-    let drop = items.findLastIndex((i, k) => k >= CORE_SLOTS && !focused(i.pattern));
-    if (drop < 0) drop = items.length - 1;
-    items.splice(drop, 1);
+/** ¿Se puede quitar sin que un grupo grande baje de dos días por semana? */
+function droppable(days: ProgramDay[], day: ProgramDay, k: number): boolean {
+  if (k < CORE_SLOTS) return false;
+  const without = days.map((d) => (d === day ? { ...d, items: d.items.filter((_, i) => i !== k) } : d));
+  const [now, then] = [weeklyDays(days), weeklyDays(without)];
+  return MAIN_GROUPS.every((g) => (then.get(g) ?? 0) >= Math.min(2, now.get(g) ?? 0));
+}
+
+const lessSets = (day: ProgramDay, k: number): void => {
+  day.items[k] = { ...day.items[k], sets: day.items[k].sets - 1 };
+};
+
+/** Recorta hasta que cabe: primero accesorios y luego series. Lo priorizado, lo último. */
+function fit(days: ProgramDay[], day: ProgramDay, budgetSec: number, focused: (p: Pattern) => boolean): void {
+  while (totalSec(day.items) > budgetSec) {
+    const drop = day.items.findLastIndex((i, k) => !focused(i.pattern) && droppable(days, day, k));
+    if (drop < 0) break;
+    day.items.splice(drop, 1);
   }
-  while (total() > budgetSec) {
-    const most = Math.max(...items.map((i) => i.sets));
-    if (most <= 2) break;
-    const k = items.findLastIndex((i) => i.sets === most);
-    items[k] = { ...items[k], sets: most - 1 };
+  while (totalSec(day.items) > budgetSec) {
+    const pool = day.items.filter((i) => i.sets > 2);
+    if (pool.length === 0) break;
+    const rest = pool.filter((i) => !focused(i.pattern));
+    const from = rest.length > 0 ? rest : pool;
+    const most = Math.max(...from.map((i) => i.sets));
+    lessSets(day, day.items.findLastIndex((i) => from.includes(i) && i.sets === most));
+  }
+  while (totalSec(day.items) > budgetSec) {
+    const drop = day.items.findLastIndex((_, k) => droppable(days, day, k));
+    if (drop < 0) break;
+    day.items.splice(drop, 1);
   }
   // Último recurso: descansos algo más cortos.
-  if (total() > budgetSec) items.forEach((i, k) => (items[k] = { ...i, restSeconds: Math.min(i.restSeconds, 75) }));
+  if (totalSec(day.items) > budgetSec) day.items = day.items.map((i) => ({ ...i, restSeconds: Math.min(i.restSeconds, 75) }));
+}
+
+/** Una serie más en lo priorizado; si no cabe, a costa de lo que no lo es. */
+function boost(days: ProgramDay[], day: ProgramDay, budgetSec: number, focused: (p: Pattern) => boolean): void {
+  for (const target of day.items.filter((i) => focused(i.pattern))) {
+    const before = [...day.items];
+    const k = () => day.items.indexOf(target);
+    const more = { ...target, sets: target.sets + 1 };
+    const fits = () => totalSec(day.items) + itemSec(more) - itemSec(target) <= budgetSec;
+    while (!fits()) {
+      const trim = day.items.findLastIndex((i) => !focused(i.pattern) && i.sets > 2);
+      if (trim >= 0) {
+        lessSets(day, trim);
+        continue;
+      }
+      const drop = day.items.findLastIndex((i, n) => !focused(i.pattern) && droppable(days, day, n));
+      if (drop < 0) break;
+      day.items.splice(drop, 1);
+    }
+    if (fits()) day.items[k()] = more;
+    else day.items = before;
+  }
 }
 
 /** Días en los que se trabaja cada grupo a lo largo de la semana. */
@@ -280,7 +342,7 @@ const PLATE_STEP = 2.5;
  * fórmula de Epley, daría para el mínimo del nuevo rango dejando un par de repeticiones de margen.
  */
 export function startingPoint(history: Workout[], exercise: Exercise, repMin: number, repMax: number): SetValues | undefined {
-  if (exercise.type !== 'weight_reps') return undefined;
+  if (exercise.type !== 'weight_reps' || isAssisted(exercise)) return undefined;
   const last = exerciseSessions(history, exercise.id).at(-1);
   if (!last || last.bestWeight <= 0) return undefined;
   // Si ya se trabajaba en ese rango, manda la progresión normal.
@@ -336,7 +398,7 @@ export function toRoutines(
           restSeconds: item.restSeconds,
           sets: Array.from({ length: item.sets }, () => ({ ...set })),
         };
-        if (exercise.type === 'weight_reps') {
+        if (exercise.type === 'weight_reps' && !isAssisted(exercise)) {
           const progression: Progression = { repMin: item.repMin, repMax: item.repMax, increment: PLATE_STEP };
           if (start) progression.start = { at: now, reps: item.repMin, weightKg: start.weightKg };
           out.progression = progression;

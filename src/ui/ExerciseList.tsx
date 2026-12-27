@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { TYPE_FIELDS, type Exercise, type SetField, type Workout, type WorkoutExercise, type WorkoutSet } from '../db/schema';
 import { warmupSets } from '../domain/plates';
+import { isAssisted } from '../data/movements';
 import { exerciseSessions, sessionsWithoutProgress } from '../domain/stats';
 import { buildExercise, lastPerformance, normalizeSupersets, toggleSupersetWithNext, type SetRef } from '../domain/workout';
 import { useSettings } from '../lib/hooks';
@@ -100,7 +101,7 @@ export function ExerciseList({
     if (mode !== 'active') return m;
     for (const id of new Set(ids.split(',').filter(Boolean))) {
       const ex = exercises.get(id);
-      if (ex) m.set(id, sessionsWithoutProgress(exerciseSessions(history, id), ex.type));
+      if (ex && !isAssisted(ex)) m.set(id, sessionsWithoutProgress(exerciseSessions(history, id), ex.type));
     }
     return m;
   }, [mode, ids, exercises, history]);
@@ -112,12 +113,13 @@ export function ExerciseList({
   const freshSets = (exerciseId: string, count?: number) => {
     const previous = lastPerformance(history, exerciseId);
     if (mode === 'active') {
-      const type = exercises.get(exerciseId)?.type;
+      const exercise = exercises.get(exerciseId);
+      const type = exercise?.type;
       const built = buildExercise(
         { exerciseId, restSeconds: defaultRest },
         [],
         history,
-        type ? { type, auto: settings.autoProgression } : undefined,
+        type ? { type, auto: settings.autoProgression && !isAssisted(exercise) } : undefined,
       );
       progressionOf.current = built.progression;
       if (count === undefined || built.sets.length === count) return built.sets;

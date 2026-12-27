@@ -1,3 +1,4 @@
+import { isAssisted } from '../data/movements';
 import {
   TYPE_FIELDS,
   uid,
@@ -104,6 +105,11 @@ export function buildExercise(
     restSeconds: slot.restSeconds,
     sets: buildSets(planned, previous, opts ? { type: opts.type, progression, start } : undefined),
   };
+  // El punto de partida, una vez usado, no se arrastra: así un entreno lo lleva solo si le toca.
+  if (progression && from && !start) {
+    const { start: _used, ...rest } = progression;
+    progression = rest;
+  }
   if (progression !== undefined) ex.progression = progression;
   if (slot.notes) ex.notes = slot.notes;
   if (slot.supersetId !== undefined) ex.supersetId = slot.supersetId;
@@ -119,7 +125,10 @@ export function buildWorkoutFromRoutine(
 ): Workout {
   const exercises = routine.exercises.map((re, slot): WorkoutExercise => {
     const exercise = opts?.exercises.get(re.exerciseId);
-    const built = buildExercise(re, re.sets, history, exercise ? { type: exercise.type, auto: opts!.auto } : undefined);
+    // En los asistidos subir kilos es ponérselo más fácil: sin progresión automática.
+    const assisted = isAssisted(exercise);
+    const { progression: _p, ...plain } = re;
+    const built = buildExercise(assisted ? plain : re, re.sets, history, exercise ? { type: exercise.type, auto: opts!.auto && !assisted } : undefined);
     return { ...built, slot, sets: built.sets.map((s, plan) => (plan < re.sets.length ? { ...s, plan } : s)) };
   });
   return {

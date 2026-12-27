@@ -60,7 +60,7 @@ export function applyProgression(item: WorkoutExercise, type: ExerciseType): Wor
       const { rpe: _rpe, ...prev } = s.prev;
       // El objetivo es nuevo: ya no depende del peso que se sugería antes.
       const { plannedKg: _planned, carried: _carried, ...rest } = s;
-      const hint = p && s.type !== 'warmup' ? suggestNext(prev, p, type) : prev;
+      const hint = p && s.type !== 'warmup' ? (p.start ? { ...(p.start.weightKg !== undefined ? { weightKg: p.start.weightKg } : {}), reps: p.start.reps } : suggestNext(prev, p, type)) : prev;
       return { ...rest, hint };
     }),
   };

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { isAssisted } from '../data/movements';
 import { db, setSetting } from '../db/db';
 import type { ExerciseType, Workout, WorkoutExercise } from '../db/schema';
 import { takeSnapshot } from '../db/snapshots';
@@ -108,7 +109,7 @@ export function WorkoutScreen() {
     put(sets, { lastSetAt: new Date().toISOString() });
 
     const name = exercises.get(item.exerciseId)?.name ?? '';
-    const record = liveRecord(exerciseSessions(history, item.exerciseId), typeOf(item), sets, setIndex);
+    const record = isAssisted(exercises.get(item.exerciseId)) ? undefined : liveRecord(exerciseSessions(history, item.exerciseId), typeOf(item), sets, setIndex);
     if (record) {
       const unit = RECORD_UNITS[record.kind];
       toast({
@@ -121,7 +122,7 @@ export function WorkoutScreen() {
     }
     const following = nextPending(current.current!, exerciseIndex);
     const coach = coachSettings(settings);
-    if (!coach.hidden && !coach.muted) setLine(liveLine({ ...item, sets }, setIndex, { record: Boolean(record), last: !following }));
+    if (!coach.hidden && !coach.muted) setLine(liveLine(isAssisted(exercises.get(item.exerciseId)) ? { ...item, sets, progression: null } : { ...item, sets }, setIndex, { record: Boolean(record), last: !following }));
     if (following && item.restSeconds > 0) {
       // Debe llamarse aquí, dentro del toque, para que iOS permita el sonido.
       restTimer.start(item.restSeconds, `Después: ${exercises.get(current.current!.exercises[following.exerciseIndex].exerciseId)?.name ?? name}`, settings.sound);

@@ -1,4 +1,5 @@
-import type { Exercise, Workout, WorkoutSet } from '../db/schema';
+import { isAssisted } from '../data/movements';
+import type { Exercise, Workout, WorkoutSet, Progression } from '../db/schema';
 
 /** 1RM estimado con la fórmula de Epley: peso × (1 + reps / 30). */
 export function epley(weightKg: number | undefined, reps: number | undefined): number {
@@ -41,6 +42,8 @@ export interface SessionStat {
   totalReps: number;
   bestDuration: number;
   bestDistance: number;
+  /** Rango con el que se trabajó ese día. */
+  progression?: Progression | null;
 }
 
 /** Sesiones terminadas en las que aparece el ejercicio, de la más antigua a la más reciente. */
@@ -62,6 +65,7 @@ export function exerciseSessions(workouts: Workout[], exerciseId: string): Sessi
       totalReps: 0,
       bestDuration: 0,
       bestDistance: 0,
+      progression: w.exercises.find((e) => e.exerciseId === exerciseId)?.progression,
     };
     for (const s of sets) {
       const weight = s.weightKg ?? 0;
@@ -176,7 +180,7 @@ export function detectNewRecords(
     if (seen.has(we.exerciseId)) continue;
     seen.add(we.exerciseId);
     const ex = exercises.get(we.exerciseId);
-    if (!ex) continue;
+    if (!ex || isAssisted(ex)) continue;
     const prior = exerciseSessions(before, we.exerciseId);
     if (prior.length === 0) continue;
     const [now] = exerciseSessions([asDone], we.exerciseId);
@@ -262,16 +266,30 @@ export function weeklyCounts(workouts: Workout[], weeks: number, now = new Date(
 
 /* ---------- Estancamiento ---------- */
 
+/** Un parón así de largo reinicia la cuenta: al volver es normal ir por debajo. */
+const RESTART_GAP_MS = 14 * 86_400_000;
+
+/** Sesiones desde la última vez que se empezó de nuevo: tras un parón o tras bajar el peso a propósito. */
+export function sinceRestart(sessions: SessionStat[]): SessionStat[] {
+  const from = sessions.findLastIndex((s, i) => Boolean(s.progression?.start) || (i > 0 && Date.parse(s.date) - Date.parse(sessions[i - 1].date) >= RESTART_GAP_MS));
+  return from > 0 ? sessions.slice(from) : sessions;
+}
+
 /**
  * Número de sesiones seguidas, contando desde la última, en las que no se ha superado
  * la mejor marca anterior (1RM estimado con peso; repeticiones en ejercicios sin peso).
+ * Cuenta desde la última vez que se empezó de nuevo, y es 0 si las últimas van a mejor.
  */
 export function sessionsWithoutProgress(sessions: SessionStat[], type: Exercise['type']): number {
-  const value = type === 'weight_reps' ? RECORD_VALUE.e1rm : type === 'reps' ? RECORD_VALUE.reps : undefined;
-  if (!value || sessions.length < 2) return 0;
+  const recent = sinceRestart(sessions);
+  const loaded = type === 'weight_reps' && recent.some((s) => s.bestE1rm > 0);
+  const value = loaded ? RECORD_VALUE.e1rm : type === 'weight_reps' || type === 'reps' ? RECORD_VALUE.reps : undefined;
+  if (!value || recent.length < 2) return 0;
+  const [a, b, c] = recent.slice(-3).map(value);
+  if (c !== undefined && c > a + 1e-9 && c >= b) return 0;
   let best = 0;
   let streak = 0;
-  for (const s of sessions) {
+  for (const s of recent) {
     const v = value(s);
     if (v > best + 1e-9) {
       best = v;
