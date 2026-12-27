@@ -126,6 +126,15 @@ try {
     await button(q).click();
     await page.waitForFunction((t) => document.querySelector('.coach-questions [aria-pressed=true]')?.textContent === t, q);
     assert((await page.locator('.coach-stage .coach-bubble').innerText()).length > 20, `responde a «${q}»`);
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: page.viewportSize().height });
+      const out = await page.evaluate(() => {
+        const bubble = document.querySelector('.coach-stage .coach-bubble');
+        const edge = bubble.getBoundingClientRect().right - parseFloat(getComputedStyle(bubble).paddingRight) + 1;
+        return [...bubble.querySelectorAll('dt, dd, p, .btn')].filter((e) => e.getBoundingClientRect().right > edge || e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent);
+      });
+      assert(out.length === 0, `la respuesta cabe en el bocadillo a ${width} px ${out.join(' | ')}`);
+    }
     if (q === '¿Qué me falta?' || q === '¿Cómo voy?') await shot(q.replace(/\W/g, ''));
   }
 

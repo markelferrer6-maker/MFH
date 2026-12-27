@@ -604,6 +604,7 @@ h3.section-title { font-family: inherit; font-size: 13px; font-style: normal; le
 /* Halo lima detrás: sin él, la gorra y el chándal negros se pierden en el fondo. */
 .coach-fig { position: relative; display: block; flex: none; width: 104px; background: radial-gradient(closest-side, rgba(198, 244, 50, 0.34), rgba(198, 244, 50, 0.1) 60%, transparent); }
 .coach-fig.lg { width: 132px; }
+@media (max-width: 360px) { .coach-fig.lg { width: 92px; } }
 .coach-fig img { display: block; width: 100%; height: auto; transform-origin: 50% 100%; animation: coach-in 0.45s var(--ease), coach-idle 3.6s 0.45s ease-in-out infinite; }
 .coach-fig img.celebra { animation: coach-in 0.45s var(--ease), coach-hop 0.7s 0.45s ease-out 3; }
 @keyframes coach-in { from { opacity: 0; transform: translateY(10px) scale(0.94); } }
@@ -614,6 +615,8 @@ h3.section-title { font-family: inherit; font-size: 13px; font-style: normal; le
 .coach-bubble > * { position: relative; }
 .coach-bubble h2 { font-family: var(--display); font-size: 22px; line-height: 1.08; }
 .coach-card .btn.sm { padding: 0 12px; }
+.coach-stage .btn { max-width: 100%; white-space: normal; line-height: 1.15; }
+@media (max-width: 360px) { .coach-stage .btn { padding: 0 12px; } }
 .coach-card .btn.ghost { padding: 0 6px; }
 .coach-bubble .btn:not(.soft):not(.ghost) { background: var(--surface-3); }
 .coach-head { align-items: flex-start; gap: 6px; }
@@ -626,9 +629,9 @@ h3.section-title { font-family: inherit; font-size: 13px; font-style: normal; le
 .coach-stage { display: flex; align-items: center; gap: 14px; }
 .coach-questions .chip { min-height: 44px; padding: 0 14px; font-size: 14px; }
 .coach-rows { margin: 0; display: flex; flex-direction: column; font-size: 14px; }
-.coach-rows > div { display: flex; justify-content: space-between; gap: 10px; padding: 6px 0; border-top: 1px solid var(--line); }
+.coach-rows > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 10px; padding: 6px 0; border-top: 1px solid var(--line); }
 .coach-rows dt { color: var(--muted); }
-.coach-rows dd { margin: 0; white-space: nowrap; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+.coach-rows dd { margin: 0 0 0 auto; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
 .coach-rows dd svg { vertical-align: -2px; margin-right: 4px; color: var(--accent); }
 .coach-rows dd.low { color: var(--warn); }
 .coach-face { width: 44px; height: 44px; border-radius: 50%; overflow: hidden; flex: none; background: radial-gradient(circle, rgba(198, 244, 50, 0.4), var(--surface-3)); }
