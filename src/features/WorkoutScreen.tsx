@@ -4,6 +4,7 @@ import type { ExerciseType, Workout, WorkoutExercise } from '../db/schema';
 import { takeSnapshot } from '../db/snapshots';
 import { RECORD_LABELS, RECORD_UNITS, exerciseSessions, liveRecord } from '../domain/stats';
 import {
+  carryWeights,
   completeSet,
   doneSetCount,
   finishWorkout,
@@ -81,7 +82,9 @@ export function WorkoutScreen() {
     setWorkout(w);
     void db.workouts.put(w);
   };
-  const setItems = (items: WorkoutExercise[]) => update({ ...current.current!, exercises: items });
+  // Con cada cambio se repasan las sugerencias: corregir un peso ya marcado corrige las siguientes.
+  const setItems = (items: WorkoutExercise[], extra: Partial<Workout> = {}) =>
+    update({ ...current.current!, ...extra, exercises: items.map((e) => ({ ...e, sets: carryWeights(e.sets) })) });
   const typeOf = (e: WorkoutExercise): ExerciseType => exercises.get(e.exerciseId)?.type ?? 'weight_reps';
 
   /** Marca o desmarca una serie. Devuelve false si no tiene datos suficientes. */
@@ -89,7 +92,7 @@ export function WorkoutScreen() {
     const w = current.current!;
     const item = w.exercises[exerciseIndex];
     const put = (sets: WorkoutExercise['sets'], extra: Partial<Workout> = {}) =>
-      update({ ...w, ...extra, exercises: w.exercises.map((x, i) => (i === exerciseIndex ? { ...x, sets } : x)) });
+      setItems(w.exercises.map((x, i) => (i === exerciseIndex ? { ...x, sets } : x)), extra);
     setAt(exerciseIndex);
     if (item.sets[setIndex].done) {
       put(item.sets.map((s, j) => (j === setIndex ? { ...s, done: false } : s)));
@@ -261,7 +264,7 @@ export function WorkoutScreen() {
           workout={workout}
           exercises={exercises}
           next={next}
-          onItems={setItems}
+          onItems={(items) => setItems(items)}
           onToggle={toggle}
           onGoTo={setAt}
           onFinish={finish}
@@ -276,7 +279,7 @@ export function WorkoutScreen() {
             history={history}
             defaultRest={settings.defaultRest}
             current={next}
-            onChange={setItems}
+            onChange={(items) => setItems(items)}
             onToggle={toggle}
           />
           <button className="btn primary block lg" onClick={finish}>

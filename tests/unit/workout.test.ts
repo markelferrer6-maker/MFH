@@ -101,7 +101,7 @@ describe('toggleSet y nextSet', () => {
     expect(toggleSet(done(70, 8), ['weightKg', 'reps'])).toMatchObject({ done: false, weightKg: 70, reps: 8 });
   });
   it('la serie nueva sugiere los valores de la anterior', () => {
-    expect(nextSet([done(70, 8)])).toEqual({ type: 'normal', done: false, hint: { weightKg: 70, reps: 8 } });
+    expect(nextSet([done(70, 8)])).toEqual({ type: 'normal', done: false, hint: { weightKg: 70, reps: 8 }, carried: true });
     expect(nextSet([])).toEqual({ type: 'normal', done: false });
   });
 });

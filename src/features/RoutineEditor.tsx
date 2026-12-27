@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { db } from '../db/db';
 import { uid, type Routine, type RoutineExercise, type WorkoutExercise } from '../db/schema';
 import { pickValues } from '../domain/workout';
@@ -43,20 +43,29 @@ export function RoutineEditor({ id }: { id: string }) {
   const settings = useSettings();
 
   const draftKey = `routine.${id}`;
+  // Lo último, sin esperar a repintar: «Deshacer» puede llegar desde una versión anterior de la pantalla.
+  const latest = useRef({ name, items });
+  const show = (n: string, list: WorkoutExercise[]) => {
+    latest.current = { name: n, items: list };
+    setName(n);
+    setItems(list);
+  };
   const restoreDraft = (base: string) => {
     const draft = readDraft<RoutineDraft>(draftKey);
     if (!draft) return;
     // Si la rutina ha cambiado desde entonces (por ejemplo, al terminar un entreno), el borrador ya no vale.
-    if (draft.base !== base) return clearDraft(draftKey);
-    setName(draft.name);
-    setItems(draft.items);
+    if (draft.base !== base) {
+      clearDraft(draftKey);
+      toast({ text: 'La rutina ha cambiado', detail: 'Lo que dejaste sin guardar era de una versión anterior y se ha descartado.', icon: 'edit' });
+      return;
+    }
+    show(draft.name, draft.items);
     setDirty(true);
     toast({ text: 'Cambios sin guardar recuperados', detail: 'Guárdalos o sal sin guardar.', icon: 'edit' });
   };
   const edit = (next: { name?: string; items?: WorkoutExercise[] }) => {
-    const value = { name, items, ...next };
-    setName(value.name);
-    setItems(value.items);
+    const value = { ...latest.current, ...next };
+    show(value.name, value.items);
     setDirty(true);
     writeDraft(draftKey, { base: original?.updatedAt ?? '', ...value } satisfies RoutineDraft);
   };
@@ -68,8 +77,7 @@ export function RoutineEditor({ id }: { id: string }) {
       if (!alive) return;
       setOriginal(r ?? null);
       if (r) {
-        setName(r.name);
-        setItems(r.exercises.map(toEditable));
+        show(r.name, r.exercises.map(toEditable));
         restoreDraft(r.updatedAt);
       }
     });
@@ -153,6 +161,8 @@ export function RoutineEditor({ id }: { id: string }) {
             const routine = await build();
             await db.routines.put(routine);
             clearDraft(draftKey);
+            setOriginal(routine);
+            setDirty(false);
             await startWorkout(routine);
           }}
         >

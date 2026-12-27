@@ -58,6 +58,7 @@ export async function exportBackup(db: MfhDB, now = new Date()): Promise<Backup>
     db.tracks.toArray(),
     db.gear.toArray(),
   ]);
+  const activityIds = new Set(activities.map((a) => a.id));
   return {
     app: 'mfh',
     version: 1,
@@ -68,7 +69,8 @@ export async function exportBackup(db: MfhDB, now = new Date()): Promise<Backup>
     settings: settings.filter((s) => !LOCAL_ONLY_SETTINGS.has(s.key)),
     measurements,
     activities,
-    tracks,
+    // Tras recuperar una copia pueden quedar guardados recorridos de actividades que ya no están.
+    tracks: tracks.filter((t) => activityIds.has(t.id)),
     gear,
   };
 }
@@ -147,6 +149,9 @@ function parseWorkoutSet(v: unknown, where: string): WorkoutSet {
     done: o.done === true,
     hint: values(o.hint),
     prev: values(o.prev),
+    plan: optNum(o.plan),
+    plannedKg: o.plannedKg === null ? null : optNum(o.plannedKg),
+    carried: o.carried === true ? true : undefined,
   });
 }
 
@@ -189,13 +194,17 @@ function parseExercise(v: unknown, i: number): Exercise {
   });
 }
 
-function parseRoutine(v: unknown, i: number): Routine {
-  const where = `rutina ${i + 1}`;
-  if (!isObj(v)) throw new BackupError(`Dato no válido en ${where}.`);
-  const exercises: RoutineExercise[] = arr(v.exercises, `${where} (exercises)`).map((e, j) => {
+function parseRoutineExercises(v: unknown, where: string): RoutineExercise[] {
+  return arr(v, `${where} (exercises)`).map((e, j) => {
     const { rawSets, ...slot } = parseSlot(e, `${where}, ejercicio ${j + 1}`);
     return compact({ ...slot, sets: rawSets.map((s) => parsePlannedSet(s, where)) });
   });
+}
+
+function parseRoutine(v: unknown, i: number): Routine {
+  const where = `rutina ${i + 1}`;
+  if (!isObj(v)) throw new BackupError(`Dato no válido en ${where}.`);
+  const exercises = parseRoutineExercises(v.exercises, where);
   return {
     id: str(v.id, `${where} (id)`),
     name: str(v.name, `${where} (name)`),
@@ -210,7 +219,13 @@ function parseWorkout(v: unknown, i: number): Workout {
   if (!isObj(v)) throw new BackupError(`Dato no válido en ${where}.`);
   const exercises: WorkoutExercise[] = arr(v.exercises, `${where} (exercises)`).map((e, j) => {
     const { rawSets, ...slot } = parseSlot(e, `${where}, ejercicio ${j + 1}`);
-    return compact({ ...slot, sets: rawSets.map((s) => parseWorkoutSet(s, where)) });
+    const { slot: position, insteadOf } = e as Record<string, unknown>;
+    return compact({
+      ...slot,
+      slot: optNum(position),
+      insteadOf: optNum(insteadOf),
+      sets: rawSets.map((s) => parseWorkoutSet(s, where)),
+    });
   });
   const status = v.status === 'active' ? 'active' : 'done';
   return compact({
@@ -221,6 +236,7 @@ function parseWorkout(v: unknown, i: number): Workout {
     finishedAt: v.finishedAt === undefined ? undefined : isoDate(v.finishedAt, `${where} (finishedAt)`),
     status,
     lastSetAt: status === 'active' && typeof v.lastSetAt === 'string' && !Number.isNaN(Date.parse(v.lastSetAt)) ? v.lastSetAt : undefined,
+    base: status === 'active' && Array.isArray(v.base) ? parseRoutineExercises(v.base, where) : undefined,
     notes: optStr(v.notes),
     exercises,
   } satisfies Workout);

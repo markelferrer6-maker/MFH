@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { importBackup, validateBackup } from '../db/backup';
 import { db, setSetting } from '../db/db';
 import type { Snapshot } from '../db/schema';
-import { listSnapshots, restoreSnapshot, takeSnapshot } from '../db/snapshots';
+import { listSnapshots, restoreSnapshot, safetyReason, takeSafetyCopy } from '../db/snapshots';
 import { clearAllDrafts } from '../lib/drafts';
 import { clock, fmtDate, fmtTime, relDay } from '../lib/format';
 import { useSettings } from '../lib/hooks';
@@ -82,7 +82,7 @@ export function Settings() {
           return;
         }
       }
-      if (hasData) await takeSnapshot({ id: 'antes-de-importar', overwrite: true });
+      await takeSafetyCopy('importar');
       await importBackup(db, backup, mode);
       if (mode === 'replace') {
         restTimer.stop();
@@ -104,7 +104,7 @@ export function Settings() {
     }
   };
 
-  const restore = async (s: Snapshot) => {
+  const restore = async (s: Omit<Snapshot, 'data'>) => {
     if ((await db.workouts.where('status').equals('active').count()) > 0) {
       setNotice({ ok: false, text: 'Termina o descarta el entreno en curso antes de recuperar una copia.' });
       return;
@@ -214,12 +214,12 @@ export function Settings() {
           <h2 className="section-title">Copias automáticas</h2>
           <div className="card group">
             <p className="small muted">
-              Una por día con cambios, en este mismo móvil. Sirven para deshacer un error, no si pierdes el móvil.
+              Una por día con cambios, y otra antes de cada importación o recuperación, en este mismo móvil. Sirven para deshacer un error, no si pierdes el móvil.
             </p>
             {snapshots.map((s) => (
               <div className="switch-row" key={s.id}>
                 <span className="grow">
-                  {s.id === 'antes-de-importar' ? 'Antes de importar' : s.id === 'antes-de-restaurar' ? 'Antes de recuperar' : fmtDate(s.createdAt)}
+                  {{ importar: 'Antes de importar', restaurar: 'Antes de recuperar', '': fmtDate(s.createdAt) }[safetyReason(s.id) ?? '']}
                   <span className="small muted" style={{ display: 'block' }}>
                     {relDay(s.createdAt)}, {fmtTime(s.createdAt)} · {s.workouts} entrenos · {s.routines} rutinas
                   </span>

@@ -69,6 +69,8 @@ export function ExerciseList({
   const fieldsOf = (i: number) => TYPE_FIELDS[exercises.get(items[i]?.exerciseId)?.type ?? 'weight_reps'];
 
   const toggle = (ref: SetRef) => {
+    // Marcar también es un cambio: «Deshacer» un borrado anterior se lo llevaría por delante.
+    dismissActionToast();
     if (onToggle?.(ref) === false) {
       const s = items[ref.exerciseIndex].sets[ref.setIndex];
       const fields = fieldsOf(ref.exerciseIndex);
@@ -141,7 +143,10 @@ export function ExerciseList({
       const i = picker.replace;
       const old = items[i];
       const sets = freshSets(exerciseId, old.sets.length);
-      onChange(items.map((x, j) => (j === i ? withProgression({ ...old, exerciseId, sets }) : x)));
+      // En un entreno se recuerda a qué ejercicio de la rutina sustituye, por si no se llega a hacer.
+      const { slot, insteadOf = slot, ...rest } = old;
+      const next = withProgression({ ...rest, exerciseId, sets, ...(insteadOf !== undefined ? { insteadOf } : {}) });
+      onChange(items.map((x, j) => (j === i ? next : x)));
     } else {
       const sets = freshSets(exerciseId);
       onChange([...items, withProgression({ exerciseId, restSeconds: defaultRest, sets })]);
@@ -163,9 +168,11 @@ export function ExerciseList({
       });
       return;
     }
-    const generated = warmupSets(weight).map((w) =>
+    // Los generados ocupan el sitio de los de la rutina: si se saltan, la rutina no los pierde.
+    const slots = item.sets.flatMap((s) => (s.type === 'warmup' && !s.done && s.plan !== undefined ? [s.plan] : []));
+    const generated = warmupSets(weight).map((w, k): WorkoutSet =>
       mode === 'active'
-        ? { type: 'warmup' as const, done: false, hint: { weightKg: w.weightKg, reps: w.reps } }
+        ? { type: 'warmup', done: false, hint: { weightKg: w.weightKg, reps: w.reps }, ...(slots[k] !== undefined ? { plan: slots[k] } : {}) }
         : { ...w, done: false },
     );
     // Se conservan los calentamientos ya hechos; el resto se sustituye.

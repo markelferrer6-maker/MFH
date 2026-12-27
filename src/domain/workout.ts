@@ -102,16 +102,22 @@ export function buildWorkoutFromRoutine(
   /** Con la biblioteca de ejercicios se calculan los objetivos de progresión. */
   opts?: { exercises: Map<string, Exercise>; auto: boolean },
 ): Workout {
+  const exercises = routine.exercises.map((re, slot): WorkoutExercise => {
+    const exercise = opts?.exercises.get(re.exerciseId);
+    const built = buildExercise(re, re.sets, history, exercise ? { type: exercise.type, auto: opts!.auto } : undefined);
+    return { ...built, slot, sets: built.sets.map((s, plan) => (plan < re.sets.length ? { ...s, plan } : s)) };
+  });
   return {
     id: uid(),
     routineId: routine.id,
     name: routine.name,
     startedAt: now.toISOString(),
     status: 'active',
-    exercises: routine.exercises.map((re) => {
-      const exercise = opts?.exercises.get(re.exerciseId);
-      return buildExercise(re, re.sets, history, exercise ? { type: exercise.type, auto: opts!.auto } : undefined);
+    base: routine.exercises.map((re, i) => {
+      const { progression } = exercises[i];
+      return progression === undefined ? re : { ...re, progression };
     }),
+    exercises,
   };
 }
 
@@ -142,10 +148,62 @@ export function isComplete(type: ExerciseType, s: SetValues): boolean {
   }
 }
 
+/** El peso que se sugería para la serie antes de adaptarlo a lo que se está levantando hoy. */
+const plannedKg = (s: WorkoutSet): number | null => (s.plannedKg !== undefined ? s.plannedKg : (s.hint?.weightKg ?? null));
+
+/**
+ * Adapta las sugerencias de las series que faltan a lo levantado hoy: las que esperaban el
+ * mismo peso que una ya hecha pasan a sugerir el usado en ella, y las que no tenían nada
+ * sugerido copian la última hecha. Se recalcula entero en cada cambio, así que corregir o
+ * desmarcar una serie corrige también lo que se había sugerido a partir de ella.
+ */
+export function carryWeights(sets: WorkoutSet[]): WorkoutSet[] {
+  const work = (s: WorkoutSet) => s.type !== 'warmup';
+  let changed = false;
+  const out = sets.map((s, i): WorkoutSet => {
+    if (s.done || !work(s)) return s;
+    const before = sets.slice(0, i).filter((p) => p.done && work(p)).reverse();
+    let next = s;
+    if (s.carried || !s.hint) {
+      if (before[0]) next = { ...s, hint: pickValues(before[0]), carried: true };
+    } else {
+      const planned = plannedKg(s);
+      const kg = before.find((p) => p.weightKg !== undefined && plannedKg(p) === planned)?.weightKg ?? planned;
+      const { weightKg: _kg, ...hint } = s.hint;
+      const { plannedKg: _planned, ...rest } = s;
+      next = { ...rest, hint: kg === null ? hint : { weightKg: kg, ...hint } };
+      if (kg !== planned) next.plannedKg = planned;
+    }
+    // Se compara por valores: el orden de los campos no es un cambio.
+    const same =
+      next.carried === s.carried &&
+      next.plannedKg === s.plannedKg &&
+      VALUE_KEYS.every((k) => next.hint?.[k] === s.hint?.[k]);
+    if (same) return s;
+    changed = true;
+    return next;
+  });
+  return changed ? out : sets;
+}
+
+/** Serie nueva al final de un ejercicio: copia el tipo y sugiere los valores de la anterior. */
+export function nextSet(sets: WorkoutSet[]): WorkoutSet {
+  const last = sets[sets.length - 1];
+  if (!last) return { type: 'normal', done: false };
+  const set: WorkoutSet = { type: last.type === 'warmup' ? 'normal' : last.type, done: false };
+  const hint = hasValues(last) ? pickValues(last) : last.hint;
+  if (!hint || !hasValues(hint)) return set;
+  set.hint = hint;
+  // Si sigue a una serie hecha o sin tocar, queda ligada a ella: corregir aquel peso corrige esta sugerencia.
+  if (last.type === 'warmup') return set;
+  if (last.carried || (last.done && !last.hint)) set.carried = true;
+  else if (last.done || !hasValues(last)) set.plannedKg = plannedKg(last);
+  return set;
+}
+
 /**
  * Marca como hecha una serie, con lo sugerido donde no se haya escrito nada.
- * Si se ha usado otro peso que el previsto, las series siguientes que esperaban ese mismo
- * peso pasan a sugerir el nuevo; las que no tenían nada sugerido, lo que se acaba de hacer.
+ * Las sugerencias de las siguientes se adaptan a ella (`carryWeights`).
  * Devuelve undefined si le faltan datos: no se guardan series vacías.
  */
 export function completeSet(sets: WorkoutSet[], index: number, type: ExerciseType): WorkoutSet[] | undefined {
@@ -153,26 +211,7 @@ export function completeSet(sets: WorkoutSet[], index: number, type: ExerciseTyp
   if (!set) return undefined;
   const marked = toggleSet({ ...set, done: false }, TYPE_FIELDS[type]);
   if (!isComplete(type, marked)) return undefined;
-  const expected = set.hint?.weightKg;
-  return sets.map((s, j) => {
-    if (j === index) return marked;
-    if (j < index || s.done || marked.type === 'warmup' || s.type === 'warmup') return s;
-    if (!s.hint) return { ...s, hint: pickValues(marked) };
-    if (marked.weightKg !== undefined && marked.weightKg !== expected && s.hint.weightKg === expected) {
-      return { ...s, hint: { ...s.hint, weightKg: marked.weightKg } };
-    }
-    return s;
-  });
-}
-
-/** Serie nueva al final de un ejercicio: copia el tipo y sugiere los valores de la anterior. */
-export function nextSet(sets: WorkoutSet[]): WorkoutSet {
-  const last = sets[sets.length - 1];
-  if (!last) return { type: 'normal', done: false };
-  const hint = hasValues(last) ? pickValues(last) : last.hint;
-  const set: WorkoutSet = { type: last.type === 'warmup' ? 'normal' : last.type, done: false };
-  if (hint && hasValues(hint)) set.hint = hint;
-  return set;
+  return carryWeights(sets.map((s, j) => (j === index ? marked : s)));
 }
 
 /**
@@ -181,17 +220,17 @@ export function nextSet(sets: WorkoutSet[]): WorkoutSet {
  */
 export function finishWorkout(w: Workout, now = new Date()): Workout {
   const exercises = w.exercises
-    .map((e) => ({
+    .map(({ slot: _slot, insteadOf: _insteadOf, ...e }) => ({
       ...e,
       sets: e.sets
         .filter((s) => s.done)
         .map((s) => {
-          const { hint: _hint, prev: _prev, ...rest } = s;
+          const { hint: _hint, prev: _prev, plan: _plan, plannedKg: _kg, carried: _carried, ...rest } = s;
           return rest;
         }),
     }))
     .filter((e) => e.sets.length > 0);
-  const { lastSetAt: _lastSetAt, ...rest } = w;
+  const { lastSetAt: _lastSetAt, base: _base, ...rest } = w;
   return { ...rest, status: 'done', finishedAt: w.finishedAt ?? now.toISOString(), exercises };
 }
 
@@ -315,89 +354,85 @@ export function structureDiffers(a: Structure, b: Structure): boolean {
   });
 }
 
-/** Para cada ejercicio del entreno, su posición en la rutina (-1 si no estaba). Un ejercicio repetido se empareja por orden. */
-function slotsInRoutine(routine: Routine, workout: Workout): number[] {
-  const used = new Set<number>();
-  return workout.exercises.map((e) => {
-    const i = routine.exercises.findIndex((r, k) => !used.has(k) && r.exerciseId === e.exerciseId);
-    if (i >= 0) used.add(i);
-    return i;
-  });
-}
-
 /**
- * Lleva a la rutina los ajustes hechos durante el entreno (descanso y progresión),
- * aunque no se guarde nada más. Devuelve la misma rutina si no cambia nada.
+ * Lleva a la rutina el descanso y la progresión que se hayan cambiado durante el entreno,
+ * aunque no se guarde nada más. Se compara con la rutina tal como estaba al empezar: lo que
+ * no se tocó hoy no pisa lo que se haya editado mientras tanto en la propia rutina.
+ * Devuelve la misma rutina si no cambia nada.
  */
-export function syncSlots(routine: Routine, workout: Workout): Routine {
+export function syncSlots(routine: Routine, workout: Workout, now = new Date()): Routine {
+  const base = workout.base;
+  if (!base) return routine;
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
   const exercises = [...routine.exercises];
   let changed = false;
-  slotsInRoutine(routine, workout).forEach((slot, i) => {
-    if (slot < 0) return;
-    const re = exercises[slot];
-    const we = workout.exercises[i];
-    const progression = we.progression === undefined ? re.progression : we.progression;
-    if (re.restSeconds === we.restSeconds && JSON.stringify(progression) === JSON.stringify(re.progression)) return;
+  for (const we of workout.exercises) {
+    const was = we.slot === undefined ? undefined : base[we.slot];
+    if (!was) continue;
+    const target =
+      exercises[we.slot!]?.exerciseId === we.exerciseId ? we.slot! : exercises.findIndex((e) => e.exerciseId === we.exerciseId);
+    if (target < 0) continue;
+    const next = { ...exercises[target] };
+    if (we.restSeconds !== was.restSeconds) next.restSeconds = we.restSeconds;
+    if (we.progression !== undefined && !same(we.progression, was.progression)) next.progression = we.progression;
+    if (same(next, exercises[target])) continue;
     changed = true;
-    exercises[slot] = { ...re, restSeconds: we.restSeconds, ...(progression !== undefined ? { progression } : {}) };
+    exercises[target] = next;
+  }
+  return changed ? { ...routine, updatedAt: now.toISOString(), exercises } : routine;
+}
+
+/** Cada serie de `sets` con la que le corresponde de la rutina, por orden y sin mezclar calentamiento y trabajo. */
+function linkByOrder(sets: WorkoutSet[], planned: PlannedSet[]): WorkoutSet[] {
+  const isWarmup = (s: PlannedSet) => s.type === 'warmup';
+  const queue = planned.map((s, i) => ({ warmup: isWarmup(s), i }));
+  return sets.map((s) => {
+    const k = queue.findIndex((q) => q.warmup === isWarmup(s));
+    return k < 0 ? s : { ...s, plan: queue.splice(k, 1)[0].i };
   });
-  return changed ? { ...routine, exercises } : routine;
 }
 
 /**
  * La rutina con los cambios de hoy: orden, ejercicios nuevos o quitados y series de más o de menos.
  * Lo que solo se ha saltado se conserva: un ejercicio sin series hechas queda como estaba, un
  * ejercicio nuevo que no se llegó a hacer no entra, y si sustituía a otro vuelve el original.
- * Hay que pasarle el entreno ANTES de cerrarlo, porque al cerrarlo se borra lo que no se hizo.
+ * Hay que pasarle la rutina ya pasada por `syncSlots` y el entreno ANTES de cerrarlo.
+ * Devuelve la misma rutina si se ha editado durante el entreno: entonces manda esa edición.
  */
 export function mergeIntoRoutine(routine: Routine, workout: Workout, now = new Date()): Routine {
-  const slots = slotsInRoutine(routine, workout);
-  const missing = new Set(routine.exercises.map((_, i) => i).filter((i) => !slots.includes(i)));
-  const exercises: RoutineExercise[] = [];
-  let lastSlot = -1;
-  workout.exercises.forEach((we, i) => {
-    const slot = slots[i];
+  if (!workout.base || structureDiffers(routine, { exercises: workout.base })) return routine;
+  const missing = new Set(routine.exercises.keys());
+  for (const e of workout.exercises) {
+    if (e.slot !== undefined) missing.delete(e.slot);
+    if (e.insteadOf !== undefined) missing.delete(e.insteadOf);
+  }
+  const exercises = workout.exercises.flatMap((we): RoutineExercise[] => {
     const done = we.sets.some((s) => s.done);
-    if (slot < 0 && !done) {
-      const original = [...missing].find((k) => k > lastSlot);
-      if (original !== undefined) {
-        missing.delete(original);
-        lastSlot = original;
-        exercises.push(routine.exercises[original]);
-      }
-      return;
+    // Quitar un ejercicio y volver a añadirlo, o cambiarlo y volver a él, es seguir con el de la rutina.
+    let slot = we.slot;
+    if (slot === undefined && we.insteadOf !== undefined) {
+      if (!done || routine.exercises[we.insteadOf].exerciseId === we.exerciseId) slot = we.insteadOf;
+    } else if (slot === undefined) {
+      slot = [...missing].find((k) => routine.exercises[k].exerciseId === we.exerciseId);
+      if (slot !== undefined) missing.delete(slot);
     }
-    const original = slot >= 0 ? routine.exercises[slot] : undefined;
-    if (slot >= 0) lastSlot = slot;
-    else {
-      // Un ejercicio nuevo hecho ocupa el sitio del que sustituye: ese ya no se restaura.
-      const replaced = [...missing].find((k) => k > lastSlot);
-      if (replaced !== undefined) {
-        missing.delete(replaced);
-        lastSlot = replaced;
-      }
-    }
-    const { supersetId: _id, notes: _notes, ...base } = original ?? {
-      exerciseId: we.exerciseId,
-      restSeconds: we.restSeconds,
-      sets: [],
-    };
-    const planned = original?.sets ?? [];
-    const next: RoutineExercise = {
-      ...base,
-      restSeconds: we.restSeconds,
-      sets: !done
-        ? planned
-        : we.sets.flatMap((s, j): PlannedSet[] => {
-            if (s.done) return [{ type: s.type, ...pickValues(s) }];
-            // Fila añadida que no se hizo: fuera. Fila de la rutina sin hacer: se queda.
-            return j < planned.length ? [{ ...pickValues(planned[j]), type: s.type }] : [];
-          }),
-    };
-    if (we.notes) next.notes = we.notes;
+    const original = slot === undefined ? undefined : routine.exercises[slot];
+    if (!original && !done) return [];
+    const { supersetId: _id, notes, ...own } = original ?? { exerciseId: we.exerciseId, restSeconds: we.restSeconds, sets: [] };
+    const next: RoutineExercise = own;
+    if (!original && we.progression !== undefined) next.progression = we.progression;
+    const note = we.slot === undefined && original ? notes : we.notes;
+    if (note) next.notes = note;
     if (we.supersetId !== undefined) next.supersetId = we.supersetId;
-    if (we.progression !== undefined) next.progression = we.progression;
-    exercises.push(next);
+    if (done) {
+      next.sets = (we.slot === undefined ? linkByOrder(we.sets, own.sets) : we.sets).flatMap((s): PlannedSet[] => {
+        if (s.done) return [{ type: s.type, ...pickValues(s) }];
+        // Añadida hoy y sin hacer: fuera. De la rutina y sin hacer: se queda como estaba.
+        const planned = s.plan === undefined ? undefined : own.sets[s.plan];
+        return planned ? [{ ...planned, type: s.type }] : [];
+      });
+    }
+    return [next];
   });
   return { ...routine, updatedAt: now.toISOString(), exercises: normalizeSupersets(exercises) };
 }

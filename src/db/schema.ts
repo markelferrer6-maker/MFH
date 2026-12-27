@@ -86,6 +86,12 @@ export interface WorkoutSet extends PlannedSet {
   hint?: SetValues;
   /** Lo que se hizo la última vez en esta misma serie; solo informativo. */
   prev?: SetValues & { rpe?: number };
+  /** Solo en un entreno en curso: posición de esta serie en la rutina. Las añadidas hoy no la tienen. */
+  plan?: number;
+  /** El peso que se sugería antes de adaptarlo al usado hoy en una serie anterior (null: ninguno). */
+  plannedKg?: number | null;
+  /** La sugerencia es una copia de la serie anterior hecha hoy. */
+  carried?: boolean;
 }
 
 /**
@@ -133,6 +139,10 @@ export interface RoutineExercise extends ExerciseSlot {
 }
 
 export interface WorkoutExercise extends ExerciseSlot {
+  /** Solo en un entreno en curso: posición del ejercicio en la rutina (`Workout.base`). */
+  slot?: number;
+  /** Solo en un entreno en curso: posición del ejercicio de la rutina al que sustituye hoy. */
+  insteadOf?: number;
   sets: WorkoutSet[];
 }
 
@@ -154,6 +164,8 @@ export interface Workout {
   status: 'active' | 'done';
   /** Solo en un entreno en curso: cuándo se marcó la última serie, por si se olvida terminarlo. */
   lastSetAt?: string;
+  /** Solo en un entreno en curso: la rutina tal como estaba al empezar, para saber qué se ha cambiado hoy. */
+  base?: RoutineExercise[];
   notes?: string;
   exercises: WorkoutExercise[];
 }
@@ -234,10 +246,10 @@ export interface Gear {
 
 /** Copia automática guardada en el propio dispositivo. */
 export interface Snapshot {
-  /** Día ("2026-12-27") o un nombre fijo para las que se hacen antes de sobrescribir datos. */
+  /** Día ("2026-12-27"), o "antes-de-…" para las que se hacen antes de sobrescribir datos. */
   id: string;
   createdAt: string;
-  /** La copia en JSON, sin los recorridos de cardio. */
+  /** La copia en JSON. Las diarias no llevan los recorridos de cardio. */
   data: string;
   workouts: number;
   routines: number;

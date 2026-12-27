@@ -2,11 +2,14 @@ import { describe, expect, it } from 'vitest';
 import type { PlannedSet, Routine, Workout, WorkoutExercise, WorkoutSet } from '../../src/db/schema';
 import {
   buildSets,
+  buildWorkoutFromRoutine,
+  carryWeights,
   completeSet,
   finishWorkout,
   isComplete,
   mergeIntoRoutine,
   nextPending,
+  nextSet,
   setPosition,
   structureDiffers,
   syncSlots,
@@ -93,49 +96,130 @@ describe('nextPending', () => {
   });
 });
 
-describe('mergeIntoRoutine', () => {
+describe('corregir un peso corrige lo sugerido a partir de él', () => {
+  const start = (): WorkoutSet[] => [80, 80, 80].map((weightKg) => ({ type: 'normal', done: false, hint: { weightKg, reps: 8 } }));
+  const kg = (sets: WorkoutSet[]) => sets.map((s) => s.hint?.weightKg);
+  const typo = completeSet(start().map((s, i) => (i === 0 ? { ...s, weightKg: 800 } : s)), 0, 'weight_reps')!;
+  const edit = (sets: WorkoutSet[], i: number, change: Partial<WorkoutSet>) => carryWeights(sets.map((s, j) => (j === i ? { ...s, ...change } : s)));
+
+  it('en la propia serie ya hecha, también tecla a tecla', () => {
+    expect(kg(typo)).toEqual([80, 800, 800]);
+    let sets = typo;
+    for (const v of [undefined, 8, 82, 82.5]) sets = edit(sets, 0, { weightKg: v });
+    expect(kg(sets)).toEqual([80, 82.5, 82.5]);
+    expect(kg(edit(typo, 0, { weightKg: 80 }))).toEqual([80, 80, 80]);
+  });
+  it('al desmarcarla, corregirla y volver a marcarla', () => {
+    const undone = edit(typo, 0, { done: false });
+    expect(kg(undone)).toEqual([80, 80, 80]);
+    expect(kg(completeSet(edit(undone, 0, { weightKg: 80 }), 0, 'weight_reps')!)).toEqual([80, 80, 80]);
+  });
+  it('en una serie añadida después y en un ejercicio sin historial', () => {
+    expect(kg(edit([...typo, nextSet(typo)], 0, { weightKg: 80 }))).toEqual([80, 80, 80, 80]);
+    const free = completeSet([{ type: 'normal', done: false, weightKg: 800, reps: 8 }], 0, 'weight_reps')!;
+    const added = [...free, nextSet(free)];
+    expect(kg(added)[1]).toBe(800);
+    expect(kg(edit(added, 0, { weightKg: 80 }))[1]).toBe(80);
+  });
+  it('no toca lo que no depende de esa serie', () => {
+    const sets = [...start(), { type: 'normal' as const, done: false, hint: { weightKg: 60, reps: 12 } }];
+    expect(kg(edit(sets, 0, { done: true, weightKg: 85, reps: 8 }))).toEqual([80, 85, 85, 60]);
+    expect(carryWeights(sets)).toBe(sets);
+  });
+});
+
+describe('llevar el entreno a la rutina', () => {
   const routine: Routine = {
     id: 'r', name: 'x', order: 0, updatedAt: '',
     exercises: [
       { exerciseId: 'a', restSeconds: 90, sets: [plan(60, 8), plan(60, 8), plan(60, 8)] },
-      { exerciseId: 'b', restSeconds: 60, notes: 'Lento', sets: [plan(20, 10)] },
+      { exerciseId: 'b', restSeconds: 60, notes: 'Lento', progression: null, sets: [plan(20, 10)] },
       { exerciseId: 'c', restSeconds: 60, sets: [plan(10, 12)] },
     ],
   };
-  const todo = (e: Routine['exercises'][number]): WorkoutExercise => ({ ...e, sets: e.sets.map((s) => ({ ...s, done: false })) });
-  const [a, b, c] = routine.exercises.map(todo);
-  const doneA = ex('a', [set(65, 8), set(65, 7), { ...a.sets[2] }]);
+  const begin = (r = routine) => buildWorkoutFromRoutine(r, []);
+  const [a, b, c] = begin().exercises;
+  const withItems = (exercises: WorkoutExercise[], r = routine): Workout => ({ ...begin(r), exercises });
+  const mark = (e: WorkoutExercise, ...values: [number, number][]): WorkoutExercise => ({
+    ...e,
+    sets: e.sets.map((s, i) => (values[i] ? { ...s, done: true, weightKg: values[i][0], reps: values[i][1] } : s)),
+  });
+  const doneA = mark(a, [65, 8], [65, 7]);
+  const swap = (old: WorkoutExercise, exerciseId: string, sets: WorkoutSet[]): WorkoutExercise => {
+    const { slot, ...rest } = old;
+    return { ...rest, exerciseId, sets, insteadOf: slot };
+  };
   const ids = (r: Routine) => r.exercises.map((e) => e.exerciseId).join('');
+  const merge = (items: WorkoutExercise[], r = routine) => mergeIntoRoutine(r, withItems(items, r));
 
   it('saltarse series o ejercicios no cambia la estructura de la rutina', () => {
-    const merged = mergeIntoRoutine(routine, active([doneA, b, c]));
+    const merged = merge([doneA, b, c]);
     expect(structureDiffers(routine, merged)).toBe(false);
     expect(merged.exercises[1]).toEqual(routine.exercises[1]);
     expect(merged.exercises[0].sets).toEqual([plan(65, 8), plan(65, 7), plan(60, 8)]);
   });
   it('guarda series y ejercicios añadidos si se han hecho', () => {
-    const merged = mergeIntoRoutine(routine, active([ex('a', [...doneA.sets, set(65, 6), set(0, 0, false)]), b, c, ex('d', [set(5, 5)]), ex('e', [set(5, 5, false)])]));
+    const merged = merge([{ ...doneA, sets: [...doneA.sets, set(65, 6), set(1, 1, false)] }, b, c, ex('d', [set(5, 5)]), ex('e', [set(5, 5, false)])]);
     expect(ids(merged)).toBe('abcd');
     expect(merged.exercises[0].sets).toHaveLength(4);
     expect(structureDiffers(routine, merged)).toBe(true);
   });
+  it('el calentamiento generado y saltado no entra, y lo saltado del trabajo no sale', () => {
+    const warm = [0, 1, 2].map((): WorkoutSet => ({ type: 'warmup', done: false, hint: { weightKg: 30, reps: 5 } }));
+    const skipped = merge([{ ...mark(a, [80, 8], [80, 8], [80, 8]), sets: [...warm, ...mark(a, [80, 8], [80, 8], [80, 8]).sets] }, b, c]);
+    expect(structureDiffers(routine, skipped)).toBe(false);
+    const warmDone = warm.map((s) => ({ ...s, done: true, weightKg: 30, reps: 5 }));
+    const partial = merge([{ ...a, sets: [...warmDone, ...mark(a, [80, 8]).sets] }, b, c]);
+    expect(partial.exercises[0].sets.map((s) => `${s.type[0]}${s.weightKg}`)).toEqual(['w30', 'w30', 'w30', 'n80', 'n60', 'n60']);
+  });
+  it('borrar una serie no descoloca los valores de las saltadas', () => {
+    const r: Routine = { ...routine, exercises: [{ exerciseId: 'a', restSeconds: 90, sets: [plan(40, 10, 'warmup'), plan(80, 8), plan(85, 6)] }] };
+    const [item] = begin(r).exercises;
+    const [, first, last] = item.sets;
+    const merged = merge([{ ...item, sets: [{ ...first, done: true, weightKg: 82.5, reps: 8 }, last] }], r);
+    expect(merged.exercises[0].sets).toEqual([plan(82.5, 8), plan(85, 6)]);
+  });
   it('un ejercicio quitado sale; uno sustituido solo si el nuevo se ha hecho', () => {
-    expect(ids(mergeIntoRoutine(routine, active([doneA, c])))).toBe('ac');
-    expect(ids(mergeIntoRoutine(routine, active([doneA, ex('d', [set(5, 5)]), c])))).toBe('adc');
-    const undone = mergeIntoRoutine(routine, active([doneA, ex('d', [set(5, 5, false)]), c]));
+    expect(ids(merge([doneA, c]))).toBe('ac');
+    expect(ids(merge([doneA, swap(b, 'd', [set(5, 5)]), c]))).toBe('adc');
+    const undone = merge([doneA, swap(b, 'd', [set(5, 5, false)]), c]);
     expect(ids(undone)).toBe('abc');
     expect(undone.exercises[1]).toEqual(routine.exercises[1]);
+    // También si antes se ha cambiado el orden.
+    expect(ids(merge([doneA, c, swap(b, 'd', [set(5, 5, false)])]))).toBe('acb');
   });
-  it('un ejercicio nuevo intercalado antes de otro sin hacer no lo duplica ni lo borra', () => {
-    expect(ids(mergeIntoRoutine(routine, active([ex('d', [set(5, 5)]), doneA, b, c])))).toBe('dabc');
+  it('respeta el nuevo orden y los ejercicios intercalados', () => {
+    expect(ids(merge([c, doneA, b]))).toBe('cab');
+    expect(ids(merge([ex('d', [set(5, 5)]), doneA, b, c]))).toBe('dabc');
   });
-  it('respeta el nuevo orden', () => {
-    expect(ids(mergeIntoRoutine(routine, active([c, doneA, b])))).toBe('cab');
+  it('quitar un ejercicio y volver a añadirlo, o cambiarlo y volver, conserva sus ajustes', () => {
+    const auto = { repMin: 8, repMax: 10, increment: 2.5 };
+    for (const again of [ex('b', [set(22, 10)], { progression: auto }), { ...swap(b, 'b', [set(22, 10)]), progression: auto }]) {
+      const w = withItems([doneA, again, c]);
+      expect(syncSlots(routine, w)).toBe(routine);
+      const merged = mergeIntoRoutine(routine, w);
+      expect(structureDiffers(routine, merged)).toBe(false);
+      expect(merged.exercises[1]).toEqual({ ...routine.exercises[1], sets: [plan(22, 10)] });
+    }
   });
-  it('syncSlots lleva a la rutina el descanso cambiado, y nada más', () => {
-    const synced = syncSlots(routine, active([{ ...doneA, restSeconds: 150 }, b, c]));
+  it('lleva el descanso cambiado hoy, sin pisar lo editado en la rutina mientras tanto', () => {
+    const w = withItems([{ ...doneA, restSeconds: 150 }, b, c]);
+    const synced = syncSlots(routine, w, new Date(0));
     expect(synced.exercises[0]).toEqual({ ...routine.exercises[0], restSeconds: 150 });
-    expect(syncSlots(routine, active([doneA, b, c]))).toBe(routine);
+    expect(synced.updatedAt).not.toBe(routine.updatedAt); // así un borrador anterior deja de valer
+    expect(syncSlots(routine, withItems([doneA, b, c]))).toBe(routine);
+    const edited = { ...routine, exercises: routine.exercises.map((e) => ({ ...e, restSeconds: 180 })) };
+    expect(syncSlots(edited, withItems([doneA, b, c]))).toBe(edited);
+    expect(syncSlots(edited, w).exercises.map((e) => e.restSeconds)).toEqual([150, 180, 180]);
+  });
+  it('si la rutina se ha reestructurado durante el entreno, manda esa edición', () => {
+    const edited = { ...routine, exercises: routine.exercises.slice(1) };
+    expect(mergeIntoRoutine(edited, withItems([doneA, b, c, ex('d', [set(5, 5)])]))).toBe(edited);
+  });
+  it('al cerrar no queda ningún dato auxiliar', () => {
+    const f = finishWorkout(withItems([completeSet(a.sets, 0, 'weight_reps') ? { ...a, sets: completeSet(a.sets, 0, 'weight_reps')! } : a, b]));
+    expect(f).not.toHaveProperty('base');
+    expect(f.exercises).toEqual([{ exerciseId: 'a', restSeconds: 90, sets: [set(60, 8)] }]);
   });
 });
 

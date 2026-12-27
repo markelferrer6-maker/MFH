@@ -21,7 +21,7 @@ App de entrenamiento personal: rutinas, registro de series y progreso. Es una we
 - **Historial** editable de todos los entrenos.
 - **Progreso** por ejercicio: peso máximo, 1RM estimado (fórmula de Epley), volumen y récords personales.
 - **Copia de seguridad** en un archivo JSON que exportas e importas cuando quieras, y **tabla CSV** con todas las series.
-- **Copias automáticas** en el propio móvil (las 7 últimas) para deshacer errores. No protegen si pierdes el móvil o borras la app.
+- **Copias automáticas** en el propio móvil (las 7 últimas, y las 5 últimas hechas justo antes de importar o recuperar) para deshacer errores. No protegen si pierdes el móvil o borras la app.
 
 ## Dónde están los datos
 

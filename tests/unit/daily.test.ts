@@ -1,14 +1,14 @@
 import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, it } from 'vitest';
-import { validateBackup } from '../../src/db/backup';
+import { exportBackup, validateBackup } from '../../src/db/backup';
 import { MfhDB } from '../../src/db/db';
 import type { Exercise, Routine, Workout, WorkoutSet } from '../../src/db/schema';
-import { KEEP, listSnapshots, restoreSnapshot, takeSnapshot } from '../../src/db/snapshots';
+import { KEEP, KEEP_SAFETY, listSnapshots, restoreSnapshot, safetyReason, takeSafetyCopy, takeSnapshot } from '../../src/db/snapshots';
 import { achievements, bestWeekStreak, countRecords, newLevels } from '../../src/domain/achievements';
 import { workoutsToCsv } from '../../src/domain/csv';
 import { normalizePlan, todayPlan } from '../../src/domain/plan';
 import { daysSinceMuscle, exerciseSessions, liveRecord, previousOfRoutine } from '../../src/domain/stats';
-import { suggestRoutine } from '../../src/domain/workout';
+import { buildWorkoutFromRoutine, suggestRoutine } from '../../src/domain/workout';
 
 const set = (weightKg: number, reps: number, extra: Partial<WorkoutSet> = {}): WorkoutSet => ({ type: 'normal', weightKg, reps, done: true, ...extra });
 // Sin zona horaria: hora local, como la vive quien entrena.
@@ -141,25 +141,72 @@ describe('copias automáticas', () => {
     expect(all).toHaveLength(KEEP);
     expect(all[0].id).toBe('2026-12-13');
   });
+  const addRun = async (id: string) => {
+    await db.activities.add({ id, sport: 'run', name: 'x', startedAt: '2026-12-01T10:00:00Z', elapsedSec: 1, movingSec: 1, distanceM: 1, source: 'gpx', splits: [], bests: [] });
+    await db.tracks.add({ id, t: [0, 1], lat: [0, 1], lon: [0, 1], d: [0, 1] });
+  };
+  const safety = async () => (await listSnapshots(db)).filter((s) => safetyReason(s.id));
+
   it('recupera lo borrado, conserva los recorridos y permite volver atrás', async () => {
     await open();
-    const activity = { id: 'act', sport: 'run' as const, name: 'x', startedAt: '2026-12-01T10:00:00Z', elapsedSec: 1, movingSec: 1, distanceM: 1, source: 'gpx' as const, splits: [], bests: [] };
-    await db.activities.add(activity);
-    await db.tracks.add({ id: 'act', t: [0, 1], lat: [0, 1], lon: [0, 1], d: [0, 1] });
+    await addRun('vieja');
     await db.settings.put({ key: 'lastBackupAt', value: 'x' });
     await takeSnapshot({ db, now: day(1) });
     await db.workouts.clear();
+    await addRun('nueva');
     await restoreSnapshot('2026-12-01', day(2), db);
     expect(await db.workouts.count()).toBe(1);
-    expect(await db.tracks.count()).toBe(1);
+    expect(await db.activities.count()).toBe(1);
+    expect((await exportBackup(db)).tracks).toHaveLength(1); // el recorrido huérfano no sale en las copias
     expect((await db.settings.get('lastBackupAt'))?.value).toBe('x');
-    await restoreSnapshot('antes-de-restaurar', day(3), db);
+    await restoreSnapshot((await safety())[0].id, day(3), db);
     expect(await db.workouts.count()).toBe(0);
+    expect((await exportBackup(db)).tracks!.map((t) => t.id).sort()).toEqual(['nueva', 'vieja']);
     await expect(restoreSnapshot('no-existe', day(3), db)).rejects.toThrow('ya no existe');
+  });
+  it('recupera los recorridos aunque se haya importado encima', async () => {
+    await open();
+    await addRun('ruta');
+    await takeSnapshot({ db, now: day(1) });
+    await takeSafetyCopy('importar', day(1), db);
+    await Promise.all([db.activities.clear(), db.tracks.clear()]);
+    await restoreSnapshot('2026-12-01', day(2), db); // la diaria, que no los lleva
+    expect(await db.tracks.count()).toBe(1);
+  });
+  it('probar varias copias seguidas no pierde el estado de partida', async () => {
+    await open();
+    await takeSnapshot({ db, now: day(1) });
+    await db.routines.put({ ...r('push'), name: 'v2' });
+    await takeSnapshot({ db, now: day(2) });
+    await db.routines.put({ ...r('push'), name: 'lo de hoy' });
+    for (let i = 0; i < 8; i++) await restoreSnapshot(i % 2 ? '2026-12-01' : '2026-12-02', new Date(2026, 11, 3, 12, i), db);
+    const saved = (await db.snapshots.toArray()).filter((s) => safetyReason(s.id));
+    expect(saved.some((s) => s.data.includes('lo de hoy'))).toBe(true);
+    expect(saved.length).toBeLessThanOrEqual(KEEP_SAFETY);
+  });
+  it('la copia previa a importar se hace siempre, y terminar un entreno no la pisa', async () => {
+    await open();
+    await takeSnapshot({ db, now: day(1) });
+    await db.workouts.add({ ...wk('curso', '2026-12-01T12:00:00', 'push', []), status: 'active' });
+    await takeSafetyCopy('importar', day(1), db);
+    await db.routines.put({ ...r('push'), name: 'archivo equivocado' });
+    await takeSnapshot({ db, now: new Date(2026, 11, 1, 18), overwrite: true });
+    const [copy] = await safety();
+    expect(safetyReason(copy.id)).toBe('importar');
+    await db.workouts.clear();
+    await restoreSnapshot(copy.id, day(2), db);
+    expect((await db.routines.get('push'))?.name).toBe('push');
+    expect((await db.workouts.get('curso'))?.status).toBe('active'); // también el entreno en curso
   });
   it('sin datos no guarda nada', async () => {
     db = new MfhDB(`snap-${n++}`);
     expect(await takeSnapshot({ db })).toBe(false);
+  });
+  it('un entreno en curso sobrevive entero a una copia', () => {
+    const routine: Routine = { ...r('push'), exercises: [{ exerciseId: 'press', restSeconds: 90, sets: [{ type: 'normal', weightKg: 60, reps: 8 }] }] };
+    const w = buildWorkoutFromRoutine(routine, []);
+    const back = validateBackup(JSON.parse(JSON.stringify({ app: 'mfh', version: 1, exercises: [...exercises.values()], routines: [], workouts: [w] })));
+    expect(back.workouts[0]).toEqual(w);
   });
   it('una copia con un entreno en curso conserva la hora de la última serie', () => {
     const base = { app: 'mfh', version: 1, exercises: [...exercises.values()], routines: [] };

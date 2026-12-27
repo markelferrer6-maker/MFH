@@ -58,8 +58,10 @@ export function applyProgression(item: WorkoutExercise, type: ExerciseType): Wor
     sets: item.sets.map((s): WorkoutSet => {
       if (s.done || !s.prev) return s;
       const { rpe: _rpe, ...prev } = s.prev;
+      // El objetivo es nuevo: ya no depende del peso que se sugería antes.
+      const { plannedKg: _planned, carried: _carried, ...rest } = s;
       const hint = p && s.type !== 'warmup' ? suggestNext(prev, p, type) : prev;
-      return { ...s, hint };
+      return { ...rest, hint };
     }),
   };
 }

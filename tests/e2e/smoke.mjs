@@ -272,6 +272,17 @@ try {
   assert((await first.locator('.set-row').count()) === rows - 1, 'borra una serie');
   await page.getByRole('button', { name: 'Deshacer' }).click();
   assert((await first.locator('.set-row').count()) === rows, 'y «Deshacer» la recupera');
+  // Marcar otra serie invalida el «Deshacer»: si no, se llevaría la serie recién hecha.
+  await first.locator('.set-label').last().click();
+  await page.getByRole('button', { name: 'Eliminar serie' }).click();
+  await page.getByRole('button', { name: 'Deshacer' }).waitFor();
+  const doneBefore = await doneN();
+  await first.getByRole('button', { name: /^Marcar hecha/ }).first().click();
+  await page.waitForFunction((n) => document.querySelector('.workout-progress')?.getAttribute('aria-label')?.startsWith(`${n} `), doneBefore + 1);
+  assert((await page.getByRole('button', { name: 'Deshacer' }).count()) === 0, 'marcar una serie retira el «Deshacer» anterior');
+  await first.getByRole('button', { name: /^Desmarcar/ }).last().click();
+  await page.waitForFunction((n) => document.querySelector('.workout-progress')?.getAttribute('aria-label')?.startsWith(`${n} `), doneBefore);
+  await first.getByRole('button', { name: 'Añadir serie' }).click();
   await shot(page, 'entreno-series');
 
   // Herramientas del ejercicio: calculadora de discos y calentamiento generado.
@@ -417,6 +428,13 @@ try {
   await page.locator('.routine-open').first().click();
   await page.getByText('Cambios sin guardar recuperados').waitFor();
   assert((await page.locator('.title-input').inputValue()) === 'Nombre a medias', 'salir de una rutina sin guardar no pierde los cambios');
+  const editorCards = await page.locator('section.ex-card').count();
+  await page.locator('section.ex-card').first().getByRole('button', { name: /^Opciones/ }).click();
+  await page.getByRole('button', { name: 'Quitar ejercicio' }).click();
+  await page.locator('.title-input').fill('Otro nombre');
+  await page.getByRole('button', { name: 'Deshacer' }).click();
+  await page.waitForFunction((n) => document.querySelectorAll('section.ex-card').length === n, editorCards);
+  assert((await page.locator('.title-input').inputValue()) === 'Otro nombre', '«Deshacer» recupera el ejercicio sin tocar el nombre');
   await page.getByRole('button', { name: 'Volver' }).click();
   await page.getByRole('dialog').getByRole('button', { name: /sin guardar|Descartar/i }).click();
   await page.locator('.routine-open').first().waitFor();
